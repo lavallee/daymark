@@ -4,6 +4,10 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+- Add a messaging-only authenticated HTTP listener, participant inbox and sent
+  views, durable conversation receipts and work history, and the `message` CLI.
+  Conversations use existing Store entities and need no schema migration.
+
 ## [0.8.2] - 2026-11-25
 
 - An answer can name the inbox question it applies to. Pass its key with

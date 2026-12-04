@@ -568,6 +568,22 @@ class Client:
             },
         )
 
+    def messages(self, box="inbox", *, after=None, limit=50, state=None):
+        return self._request("GET", "/v1/messages", params=self._params(box=box, after=after, limit=limit, state=state))
+
+    def message(self, message_id):
+        return self._request("GET", f"/v1/messages/{quote(message_id, safe='')}")
+
+    def message_flow(self):
+        return self._request("GET", "/v1/message-flow")
+
+    def send_message(self, operation_id, **fields):
+        return self._request("POST", "/v1/messages", json={"operation_id": operation_id, **fields})
+
+    def message_action(self, message_id, operation_id, action, **fields):
+        return self._request("POST", f"/v1/messages/{quote(message_id, safe='')}/actions",
+                             json={"operation_id": operation_id, "action": action, **fields})
+
     def identity(self) -> dict[str, str] | None:
         """Only this credential's confirmed workspace and actor. A 0.5 service lacks this read."""
         try:

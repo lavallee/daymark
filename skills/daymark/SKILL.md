@@ -256,3 +256,5 @@ recreation under the same ID and version or changed contents after a restore.
 When capture reports that a source already belongs to an entity, use
 `daymark show --source SYSTEM:KIND:ID --brief`. Compare the new request with
 the original task before treating it as a duplicate.
+
+For a provisioned messaging listener, use `daymark --url URL message --help` for inbox, sent, replies, and work updates.

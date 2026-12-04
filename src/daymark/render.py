@@ -1123,6 +1123,8 @@ MCP_GUIDE = (
 ).rstrip()
 
 GUIDE = """\
+For a provisioned conversation service, run daymark --url URL message --help.
+
 Use Daymark to pick up a person's commitments across sessions.
 
 Choose fields from the person's words

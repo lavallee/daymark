@@ -528,6 +528,10 @@ def parser() -> argparse.ArgumentParser:
         required=True,
         help='Protected JSON mapping bearer tokens to {"workspace":...,"principal":...}',
     )
+    serve.add_argument("--message-routes", metavar="FILE",
+                       help="Serve only messaging endpoints with a project-to-recipient JSON map")
+    from .message_cli import configure
+    configure(sub)
     worker = sub.add_parser(
         "worker", help="Run durable scheduler with recording sink only; sends no notifications"
     )
@@ -1173,6 +1177,10 @@ def main(argv: list[str] | None = None) -> int:
             from .store import validate_snapshot_envelope
 
             validate_snapshot_envelope(snapshot, None if args.url else args.workspace)
+        if args.command == "message":
+            from .message_cli import run
+            _print(run(args))
+            return 0
         if args.command == "where":
             return _where(args)
         if args.command == "init":
@@ -1219,7 +1227,7 @@ def main(argv: list[str] | None = None) -> int:
             store = _open_store(args.db)
             # Uvicorn access logs include private URL/query values; never enable them here.
             try:
-                app = create_app(store, auth)
+                app = create_app(store, auth, message_routes=_json_file(args.message_routes) if args.message_routes else None)
                 uvicorn.run(app, host=args.host, port=args.port, access_log=False)
             finally:
                 close = getattr(store, "close", None)
