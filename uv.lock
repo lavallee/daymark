@@ -91,6 +91,7 @@ client = [
 service = [
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "opentelemetry-api" },
     { name = "uvicorn" },
 ]
 
@@ -99,6 +100,7 @@ dev = [
     { name = "build" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "opentelemetry-api" },
     { name = "pytest" },
     { name = "ruff" },
     { name = "uvicorn" },
@@ -109,6 +111,7 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'service'", specifier = ">=0.115" },
     { name = "httpx", marker = "extra == 'client'", specifier = ">=0.27" },
     { name = "httpx", marker = "extra == 'service'", specifier = ">=0.27" },
+    { name = "opentelemetry-api", marker = "extra == 'service'", specifier = ">=1.44,<1.46" },
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "python-dateutil", specifier = ">=2.9,<3" },
     { name = "tzdata", specifier = ">=2025.2" },
@@ -121,6 +124,7 @@ dev = [
     { name = "build", specifier = ">=1" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "opentelemetry-api", specifier = ">=1.44,<1.46" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.8" },
     { name = "uvicorn", specifier = ">=0.30" },
