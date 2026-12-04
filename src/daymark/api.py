@@ -25,6 +25,7 @@ MAX_BODY_BYTES = 1_048_576
 class Identity:
     workspace: str
     principal: str
+    access: str = "workspace"
 
 
 class Operation(BaseModel):
@@ -558,6 +559,7 @@ def create_app(
     tokens: Mapping[str, Identity | Mapping[str, str]],
     *,
     max_body_bytes: int = MAX_BODY_BYTES,
+    message_routes: Mapping[str, str] | None = None,
 ) -> FastAPI:
     """Wrap an existing Store; token-to-workspace/principal mapping stays server-side.
 
@@ -578,6 +580,7 @@ def create_app(
             or not actor.workspace
             or not isinstance(actor.principal, str)
             or not actor.principal
+            or actor.access not in ({"participant", "operator"} if message_routes is not None else {"workspace"})
         ):
             raise ValueError("Invalid authentication configuration")
         credentials.append((hashlib.sha256(token.encode()).digest(), actor))
@@ -656,7 +659,13 @@ def create_app(
                     )(scope, replay, send)
 
     app.add_middleware(Boundary)
-    app.include_router(create_router(store))
+    if message_routes is None:
+        app.include_router(create_router(store))
+    else:
+        from .message_api import router
+
+        app.include_router(router(store, dict(message_routes), [actor for _, actor in credentials]))
+
 
     @app.get("/v1/schema", operation_id="daymark_v1_schema", include_in_schema=False)
     def schema(brief: bool = False) -> Any:

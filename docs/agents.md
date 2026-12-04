@@ -1035,3 +1035,6 @@ checks cover tasks carrying that context. The assistant profile can promote
 matching tasks that move the next condition for a goal. For goal gaps and
 unassessed conditions, use `daymark explore`. Add `--scope NAME` to keep condition and linked-record names in that scope, or `--unscoped` for records with no scope. Work elsewhere still affects the answer. The view counts its statuses and outstanding prerequisites without displaying those records’ IDs or titles. A gap alone supplies no evidence
 about where its first task could happen.
+
+For a provisioned messaging listener, use `daymark --url URL message --help` for inbox, sent, replies, and work updates.
+See [Messaging](messaging.md) for the HTTP contract and receiver workflow.

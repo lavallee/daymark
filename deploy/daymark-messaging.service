@@ -1,0 +1,14 @@
+[Unit]
+Description=Daymark messaging API
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/daymark-messaging/service.env
+ExecStart=%h/.local/lib/daymark-messaging/current/bin/daymark --db ${DAYMARK_MESSAGING_DB} serve --host 127.0.0.1 --port 19180 --auth-file %h/.config/daymark-messaging/tokens.json --message-routes %h/.config/daymark-messaging/routes.json
+Restart=on-failure
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
