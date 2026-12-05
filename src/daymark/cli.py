@@ -320,7 +320,7 @@ def _simple_commands(sub) -> None:
     followup.add_argument("--in", dest="after", required=True, metavar="INTERVAL", help="10min, 2h or 1d")
     followup.add_argument("--for", dest="for_", metavar="WHO", help="Who it is for (default: you)")
     inbox = add("inbox", "What is addressed to one actor and needs them now")
-    inbox.add_argument("--for", dest="for_", metavar="WHO", help="Exact actor name (default: --as)")
+    inbox.add_argument("--for", dest="for_", metavar="WHO", help="Actor name or person ID (default: --as)")
     inbox.add_argument("--after", type=_activity_cursor, metavar="CURSOR", help="Also read mentions after this cursor")
     inbox.add_argument("--count", action="store_true", help="Print counts and the cursor only, for a hook or a scheduler")
     digest = add("digest", "What needs a person and what changed since they last looked")
@@ -728,7 +728,7 @@ def _simple_write(args):
 
 def _simple(args, engine) -> int:
     """Run one everyday verb and print a lean rendering of its result."""
-    from . import render
+    from . import coordination, render
     from . import tasks as tasks_module
     from .tasks import Tasks
 
@@ -912,7 +912,7 @@ def _simple(args, engine) -> int:
     elif name == "inbox":
         view = tasks.inbox(args.for_, after=args.after)
         if args.count:
-            counts = {k: len(view[k]) for k in ("to_answer", "answered", "followups", "mentions")}
+            counts = {k: len(view[k]) for k in coordination.INBOX_SECTIONS}
             _print({"for": view["for"], **counts, "waking": view["waking"], "cursor": view["cursor"], "more": view["more"]})
         else:
             out(view, render.inbox_text(view))

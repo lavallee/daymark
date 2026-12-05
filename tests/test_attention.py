@@ -238,3 +238,62 @@ def test_show_command_answers_the_displayed_question(tmp_path, capsys, reply):
         assert f"question_key={key}" in call(pat, "daymark_view", {"view": "show", "id": "venue"})
         assert main([*flags, *command[1:], *reply]) == 0
         assert pat.inbox()["to_answer"] == []
+
+
+def test_inbox_routes_ready_person_tasks_by_assignment_then_project_lead(store, board):
+    board.add("Sample owner", id="sample-owner", kind="person")
+    board.add("Sample backup", id="sample-backup", kind="person")
+    board.add("Sample automation", id="sample-automation", kind="principal")
+    board.add("Automated assignment", assignee="sample-automation", move="person")
+    board.add("Example project", id="example-project", kind="project", assignee="sample-owner")
+    board.add("Explicit assignment", id="assigned", assignee="sample-owner", move="person")
+    board.add("Lead assignment", id="inherited", project="example-project", move="person", priority=1)
+    board.add("Override lead", id="override", project="example-project", assignee="sample-backup", move="person")
+    board.add("Dependency pending", project="example-project", move="person", after=["cater"])
+    board.add("Start pending", project="example-project", move="person", start="2026-03-03")
+    board.add("Agent move", project="example-project", move="agent")
+    board.add("Earlier deadline", id="earlier", project="example-project", move="person", priority=1, due="2026-03-04")
+    board.add("Later deadline", id="later", project="example-project", move="person", priority=1, due="2026-03-05")
+    board.add("Sample question", id="asked", assignee="sample-owner", move="person")
+    board.ask("asked", "Which sample?", to="sample-owner")
+    board.edit("asked", move="person")
+
+    view = board.inbox("sample-owner")
+    assert [item["id"] for item in view["to_do"]] == ["earlier", "later", "inherited", "assigned"]
+    assert [item["id"] for item in view["to_answer"]] == ["asked"]
+    assert view["waking"] == 5
+    assert board.inbox("SAMPLE OWNER")["to_do"][-1]["id"] == "assigned"
+    assert [item["id"] for item in board.inbox("sample-backup")["to_do"]] == ["override"]
+    assert board.inbox("unknown-person")["to_do"] == []
+    assert board.inbox("sample-automation")["to_do"] == []
+    assert board.inbox("pat")["to_answer"][0]["id"] == "venue"
+    assert board.digest("sample-owner")["to_do"] == view["to_do"]
+
+    before = view["to_do"][-1]
+    board.edit("assigned", title="Revised sample assignment")
+    args = {"view": "inbox", "by": "sample-owner"}
+    assert "to do  assigned  Revised sample assignment" in call(board, "daymark_view", args)
+    item = json.loads(call(board, "daymark_view", {**args, "json": True}))["to_do"][-1]
+    assert item["key"] == before["key"] == "t:w:assigned"
+    assert item["version"] > before["version"]
+
+
+def test_cli_person_inbox_json_text_and_counts(tmp_path, capsys):
+    db = str(tmp_path / "sample.sqlite3")
+
+    def run(*args):
+        assert main(["--db", db, "--as", "sample-agent", *args]) == 0
+        return capsys.readouterr().out
+
+    run("init")
+    run("add", "Sample owner", "--id", "sample-owner", "--kind", "person")
+    run("add", "Sample work", "--id", "sample-work", "--assignee", "sample-owner", "--move", "person")
+    args = ("inbox", "--for", "sample-owner")
+    view = json.loads(run(*args, "--json"))
+    item, = view["to_do"]
+    assert set(item) == {"id", "title", "status", "version", "key"}
+    assert item["key"] == "t:default:sample-work"
+    assert "to do  sample-work  Sample work" in run(*args)
+    count = json.loads(run(*args, "--count"))
+    assert count["to_do"] == count["waking"] == 1
+    assert "Ready for you (1)" in run("digest", "--for", "sample-owner")
