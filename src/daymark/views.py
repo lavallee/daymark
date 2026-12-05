@@ -442,7 +442,8 @@ def inbox_ready(candidates, tasks, lookup, now, owner):
     def finished(id):
         if id not in statuses:
             target = lookup(id)
-            statuses[id] = target is not None and (target["archived"] or target["status"] in DONE)
+            # Same rule as ready: only a finished status unblocks; a missing or archived dependency still blocks.
+            statuses[id] = target is not None and target["status"] in DONE
         return statuses[id]
 
     def order(item):
