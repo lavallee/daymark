@@ -62,7 +62,7 @@ TOOLS = [
         "name": "daymark_view",
         "annotations": {"readOnlyHint": True},
         "description": 'json=data. scope ""=unscoped. show id/source/forecast. ready project/explain. agenda local_day. '
-        "find source+scope. advise set/drop. profiles strategy. watch id/after/by: next change. inbox/digest by=actor or person ID, includes ready person tasks.",
+        "find source+scope. advise set/drop. profiles strategy. watch id/after/by: next change. inbox/digest by=actor.",
         "inputSchema": {
             "type": "object",
             "properties": {
