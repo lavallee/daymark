@@ -66,6 +66,9 @@ def open_question(entity):
     return question if isinstance(question, dict) and "answer" not in question else None
 
 
+INBOX_SECTIONS = ("to_answer", "to_do", "answered", "followups", "mentions")
+
+
 def inbox_question_key(workspace, task_id, question):
     return f"q:{workspace}:{task_id}:{question.get('id', '')}"
 

@@ -4,6 +4,9 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+- Show ready person-move tasks for their assignee or project lead in the inbox
+  and digest, with stable inbox keys.
+
 - Add a messaging-only authenticated HTTP listener, participant inbox and sent
   views, durable conversation receipts and work history, and the `message` CLI.
   Conversations use existing Store entities and need no schema migration.

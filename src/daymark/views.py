@@ -433,6 +433,33 @@ def _is_ready(item, now, owner, blocked, containers):
     )
 
 
+def inbox_ready(candidates, tasks, lookup, now, owner):
+    """Apply readiness to inbox candidates from the local or HTTP entity view."""
+    containers = {task["parent_id"] for task in tasks
+                  if task["status"] in ("open", "waiting") and not task["archived"]}
+    statuses = {}
+
+    def finished(id):
+        if id not in statuses:
+            target = lookup(id)
+            # Same rule as ready: only a finished status unblocks; a missing or archived dependency still blocks.
+            statuses[id] = target is not None and target["status"] in DONE
+        return statuses[id]
+
+    def order(item):
+        deadline = item["deadline"]
+        due = Temporal.model_validate(deadline).local().astimezone(UTC) if deadline else None
+        return item["priority"] or 5, due is None, due, item["id"]
+
+    return sorted(
+        (item for item in candidates if not any(_readiness_reasons(
+            item, now, owner, blocked=any(not finished(id) for id in item["depends_on"]),
+            has_children=item["id"] in containers,
+        ))),
+        key=order,
+    )
+
+
 def _read_ready(store, workspace, now, owner, next_move, scope, *, limit, brief=False, context=None, project=None, projection=None):
     """Rank projected fields and hydrate the selected page inside the same read snapshot."""
     with store._lock:

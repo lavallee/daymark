@@ -59,6 +59,7 @@ reversal. [Work and life](work-and-life.md) gives the reasoning.
 | A20 Focus | Optional `focus` rank: the person's own short list, lowest first | Leads `ready` ahead of every computed order. Set only at the person's request; cleared when a task is completed, cancelled or archived. Ties fall back to the usual order; ranks need not be contiguous. |
 | A21 Scope | Optional `scope` slug, a filter within a workspace | `ready`, `agenda` and `summary` accept a scope, or the empty string for unscoped items. It is never a boundary and is never inferred. |
 | A22 Workspace isolation, stated | A workspace is the only boundary inside a database | Reads, references, history, exports, remembered facts and policy never cross. `Store.workspaces()` and `daymark workspaces` list them for local callers; the HTTP service exposes only the caller's own. |
+| A23 Person inbox tasks | `to_do` shows ready person-move tasks for the assignee, falling back to the project lead for unassigned tasks | Resolve the recipient under P11. Unknown or ambiguous names and non-person principals have an empty task section. Reuse A01 readiness and omit tasks already in the recipient's `to_answer`. Order by priority, deadline, then ID, with unset priorities and deadlines last. Keys use `t:WORKSPACE:TASK`. Inbox counts and digest include these tasks. |
 
 ## Decisions for projects
 

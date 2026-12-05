@@ -539,6 +539,8 @@ def inbox_text(view: dict, *, mcp=False) -> str:
     out = [f"inbox for {view['for']}: {view['waking']} waiting"]
     for item in view["to_answer"]:
         out.append(_single_line(f"  answer  {item['id']}  {item['question']}  (from {item['from']})"))
+    for item in view["to_do"]:
+        out.append(_single_line(f"  to do  {item['id']}  {item['title']}"))
     for item in view["answered"]:
         out.append(_single_line(f"  answered  {item['id']}  {item['title']} — {item['answer']['by']}: {item['answer']['text']}"))
     for item in view["followups"]:
@@ -560,6 +562,10 @@ def digest_text(view: dict, *, mcp=False) -> str:
         out.append(f"Waiting on your answer ({len(view['to_answer'])}):")
         for item in view["to_answer"]:
             out.append(_single_line(f"  {item['id']}  {item['question']}  (from {item['from']})"))
+    if view["to_do"]:
+        out.append(f"Ready for you ({len(view['to_do'])}):")
+        for item in view["to_do"]:
+            out.append(_single_line(f"  {item['id']}  {item['title']}"))
     if view["to_reassess"]:
         out.append("Conditions to reassess: " + ", ".join(view["to_reassess"][:8]))
     if view["changes"]:
@@ -571,7 +577,7 @@ def digest_text(view: dict, *, mcp=False) -> str:
             ))
         if view["changes_not_shown"]:
             out.append(f"  and {view['changes_not_shown']} more tasks")
-    if not (view["to_answer"] or view["to_reassess"] or view["changes"]):
+    if not (view["to_answer"] or view["to_do"] or view["to_reassess"] or view["changes"]):
         out.append("Nothing new.")
     if view["through"] > view["since"]:
         mark = (f"daymark_act action=seen recipient={who} expected_version={view['through']}" if mcp
@@ -1182,7 +1188,8 @@ Commands (add --json to any for structured output)
   daymark watch [ID ...] [--after CURSOR] [--timeout 30min]
                                     block until someone else changes it; exit 8 on timeout
   daymark followup ID "text" --in 10min|2h|1d [--for WHO]   ready work for an agent after that long
-  daymark inbox [--for WHO] [--after CURSOR] [--count]   what is addressed to one actor, by exact name
+  daymark inbox [--for WHO] [--after CURSOR] [--count]   actor messages and ready person-move tasks
+    Person tasks use ID or exact name ignoring case, with the project lead as fallback for unassigned tasks.
   daymark digest --for PERSON       what needs a person and what changed since they marked it seen
   daymark seen --for PERSON [--through CURSOR]   mark the digest read; it never moves back
   If a remote write is uncertain, repeat the same command and flags with the returned --op.

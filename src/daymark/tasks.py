@@ -26,7 +26,7 @@ from dateutil.relativedelta import relativedelta
 from dateutil.tz import datetime_ambiguous, datetime_exists, resolve_imaginary
 from pydantic import ValidationError
 
-from . import coordination, plans
+from . import coordination, plans, views
 from .client import Client
 from .cursors import cursor_number
 from .models import (
@@ -442,13 +442,13 @@ class Tasks:
             getattr(exc, "status_code", None) == 404
         )
 
-    def _person(self, value):
+    def _person(self, value, *, inbox=False):
         """A person's ID from an ID or a name (exact, ignoring case). An unknown name is
-        refused rather than guessed or created."""
+        refused on writes. Inbox reads require a unique person and return None otherwise."""
         try:
             found = self.engine.get(*self._ws, value)
             if found["kind"] in {"person", "principal"}:
-                return found["id"]
+                return found["id"] if not inbox or found["kind"] == "person" else None
         except Exception as exc:  # client and store raise different types
             if not self._missing(exc):
                 raise
@@ -456,17 +456,19 @@ class Tasks:
 
         wanted = fold_text(value.strip())
         matches = [
-            item["id"]
+            item
             for kind in ("person", "principal")
             for item in self.engine.list(*self._ws, kind=kind)
             if fold_text(item["title"].strip()) == wanted
         ]
+        if inbox:
+            return matches[0]["id"] if len(matches) == 1 and matches[0]["kind"] == "person" else None
         if len(matches) > 1:
             raise DomainError(
-                "invalid", "Several people have that name; use an ID", sorted(matches)
+                "invalid", "Several people have that name; use an ID", sorted(item["id"] for item in matches)
             )
         if matches:
-            return matches[0]
+            return matches[0]["id"]
         raise DomainError(
             "invalid",
             "No person in this workspace has that ID or name",
@@ -998,12 +1000,49 @@ class Tasks:
                 return events, cursor, head, False
         return events, cursor, head, cursor < head
 
+    def _inbox_to_do(self, name, now, questions):
+        assignee = self._person(name, inbox=True)
+        if assignee is None:
+            return []
+
+        tasks = {task["id"]: task for task in self.engine.list(*self._ws, kind="task")}
+
+        def lookup(id):
+            if id in tasks:
+                return tasks[id]
+            try:
+                return self.engine.get(*self._ws, id)
+            except Exception as exc:
+                if not self._missing(exc):
+                    raise
+                return None
+
+        leads = {}
+
+        def for_person(task):
+            if task["assignee_id"] is not None:
+                return task["assignee_id"] == assignee
+            project_id = task["project_id"]
+            if project_id is None:
+                return False
+            if project_id not in leads:
+                project = lookup(project_id)
+                leads[project_id] = project["assignee_id"] if project else None
+            return leads[project_id] == assignee
+
+        candidates = (
+            task for task in tasks.values()
+            if task["next_move"] == "person" and task["id"] not in questions and for_person(task)
+        )
+        return views.inbox_ready(candidates, tasks.values(), lookup, now, name)
+
     def inbox(self, name=None, *, after=None):
-        """What is addressed to one actor and needs them now, by exact name.
+        """What needs one actor now. Coordination messages match their exact name.
 
         Standing items need no cursor: questions put to ``name``, answers to
         questions ``name`` asked that nobody has acted on, and follow-ups for
-        ``name`` that are ready. Mentions of ``@name`` in notes are read from
+        ``name`` that are ready, plus ready person-move tasks assigned to them
+        or inherited from projects they lead. Mentions of ``@name`` in notes are read from
         the event log after ``after``; without it they are not scanned and the
         returned cursor is the newest event, to save for the next read.
         """
@@ -1040,6 +1079,8 @@ class Tasks:
                            "key": coordination.inbox_question_key(self.workspace, x["id"], asked(x)),
                            "question": asked(x)["text"], "options": asked(x).get("options", []),
                            "from": asked(x).get("by")} for x in to_answer],
+            "to_do": [{**task, "key": f"t:{self.workspace}:{task['id']}"}
+                      for task in lean(self._inbox_to_do(name, now, {x["id"] for x in to_answer}))],
             "answered": [{**{k: x[k] for k in ("id", "title", "version")},
                           "key": f"a:{self.workspace}:{x['id']}:{asked(x).get('id', '')}",
                           "question": asked(x)["text"], "answer": asked(x)["answer"]} for x in answered],
@@ -1050,7 +1091,7 @@ class Tasks:
             "cursor": cursor,
             "more": more,
         }
-        result["waking"] = sum(len(result[k]) for k in ("to_answer", "answered", "followups", "mentions"))
+        result["waking"] = sum(len(result[k]) for k in coordination.INBOX_SECTIONS)
         return result
 
     def seen(self, reader=None):
@@ -1086,6 +1127,7 @@ class Tasks:
             "head": head,
             "more": more,
             "to_answer": asked["to_answer"],
+            "to_do": asked["to_do"],
             "answered": asked["answered"],
             "to_reassess": explored.get("to_reassess", []),
             "changes": changes,

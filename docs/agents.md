@@ -979,9 +979,12 @@ Every check an agent makes costs a turn, and every interruption costs a
 person their attention. Daymark separates what is addressed to someone from
 everything else.
 
-**`daymark inbox --for NAME`** lists what is addressed to that actor by
-exact name (`sam` is not `Sam` and not `sam/build`):
+**`daymark inbox --for NAME`** lists ready person tasks and messages.
+Questions, answers, follow-ups and mentions match the exact actor name.
 
+- `to_do` holds ready person-move tasks assigned to them, plus unassigned
+  tasks in projects they lead. It resolves a person by ID or exact name
+  ignoring case. Tasks already in `to_answer` appear there once.
 - questions put to them with `ask --to NAME`;
 - answers to questions they asked that nobody has acted on yet;
 - follow-ups for them that are ready (`followup ID "text" --in 2h --for NAME`;
@@ -995,10 +998,10 @@ inbox in the turn. Start a turn when `waking` is above zero. Do not start one
 for other activity; read it with `activity` when you are already working.
 
 **`daymark digest --for PERSON`** is the read for a person. It shows what is
-waiting on their answer, conditions to reassess, and the changes others made
-since the person last marked the digest read, one line per task: how many
-changes, by whom (up to three names), and the latest words, for up to eight
-tasks. Reading it marks nothing.
+waiting on their answer, ready person tasks, and conditions to reassess.
+It also summarizes changes since the person last marked the digest read.
+For up to eight tasks, it shows how many changes others made, who made
+them (up to three names), and the latest words. Reading it marks nothing.
 
 **`daymark seen --for PERSON --through CURSOR`** marks the digest read up to
 that cursor. The mark only moves forward and records no event. A person has
