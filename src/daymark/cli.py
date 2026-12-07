@@ -54,7 +54,7 @@ SIMPLE = {
     "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim", "take", "release", "note", "wait",
     "ask", "answer", "watch", "followup", "inbox", "digest", "seen",
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
-    "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "ritual", "plan", "move", "changes", "goal", "goals",
+    "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "ritual", "overlay", "sync", "plan", "move", "changes", "goal", "goals",
     "tree", "advise", "profile", "strategies", "condition", "assess", "explore",
 }  # fmt: skip
 
@@ -489,6 +489,34 @@ def _simple_commands(sub) -> None:
     configure.add_argument("--apply", metavar="FILE", help="JSON with stages, types, fields")
     configure.add_argument("--preset", metavar="NAME", help="Apply a preset's configuration")
     action("presets", "Starting configurations and what each sets", writes=False)
+    share = action("share", "Grant a project role (owner, editor, viewer) to an actor")
+    share.add_argument("project")
+    share.add_argument("--actor", dest="member", required=True)
+    share.add_argument("--role", choices=["owner", "editor", "viewer"], default="editor")
+    unshare = action("unshare", "Remove an actor's explicit role from a project")
+    unshare.add_argument("project")
+    unshare.add_argument("--actor", dest="member", required=True)
+    members = action("members", "List a project's explicit member roles", writes=False)
+    members.add_argument("project")
+
+    overlay_cmd = sub.add_parser("overlay", help="Per-actor private planning overlays over shared tasks")
+    overlay_actions = overlay_cmd.add_subparsers(dest="action", required=True)
+    ov_set = overlay_actions.add_parser("set", help="Set private plan, focus, or note on a task", parents=[common, write])
+    ov_set.add_argument("id")
+    ov_set.add_argument("--plan", metavar="D")
+    ov_set.add_argument("--focus", type=int)
+    ov_set.add_argument("--note")
+    ov_clear = overlay_actions.add_parser("clear", help="Clear private overlay on a task", parents=[common, write])
+    ov_clear.add_argument("id")
+    overlay_actions.add_parser("list", help="List your private overlays in this workspace", parents=[common])
+
+    sync_cmd = sub.add_parser("sync", help="Incremental conflict-aware multi-machine sync")
+    sync_actions = sync_cmd.add_subparsers(dest="action", required=True)
+    sync_pull = sync_actions.add_parser("pull", help="Export an incremental sync bundle", parents=[common])
+    sync_pull.add_argument("--since", type=int, default=0, metavar="CURSOR")
+    sync_pull.add_argument("--file", metavar="PATH", help="Write bundle JSON to file instead of stdout")
+    sync_push = sync_actions.add_parser("push", help="Apply an incremental sync bundle", parents=[common, write])
+    sync_push.add_argument("file", metavar="PATH")
 
     actor_cmd = sub.add_parser("actor", help="Register and list actors (people, agents, services)")
     actor_actions = actor_cmd.add_subparsers(dest="action", required=True)
@@ -1091,6 +1119,29 @@ def _simple(args, engine) -> int:
         entity(tasks.remember(args.text, scope=args.scope, source=args.source, op=op))
     elif name == "project":
         _project(args, tasks, out, entity, op)
+    elif name == "overlay":
+        if args.action == "set":
+            rec = tasks.overlay_set(args.id, plan=args.plan, focus=args.focus, note=args.note)
+            out(rec, f"overlay {rec['task_id']} for {rec['actor']}")
+        elif args.action == "clear":
+            rec = tasks.overlay_clear(args.id)
+            out(rec, f"cleared overlay {rec['task_id']} for {rec['actor']}")
+        else:
+            items = tasks.overlays()
+            out(items, "\n".join(f"{tid}  plan={(v['planned'] or {}).get('date') or '-'}  focus={v['focus'] or '-'}" for tid, v in sorted(items.items())) or "No overlays.")
+    elif name == "sync":
+        if args.action == "pull":
+            bundle = tasks.sync_pull(since=args.since)
+            if args.file:
+                Path(args.file).write_text(json.dumps(bundle, indent=2) + "\n")
+                out({"file": args.file, "entities": len(bundle["entities"]), "head": bundle["head"]},
+                    f"Wrote {len(bundle['entities'])} entities (head {bundle['head']}) to {args.file}")
+            else:
+                out(bundle, f"Sync bundle: {len(bundle['entities'])} entities, head {bundle['head']}")
+        else:
+            bundle = json.loads(Path(args.file).read_text())
+            res = tasks.sync_push(bundle)
+            out(res, f"Sync push: {len(res['applied'])} applied, {len(res['unchanged'])} unchanged, {len(res['conflicts'])} conflicts (head {res['head']})")
     elif name == "actor":
         if args.action == "add":
             entity(tasks.actor_add(
@@ -1205,6 +1256,18 @@ def _project(args, tasks, out, entity, op) -> None:
     if action == "presets":
         presets = tasks.presets()
         out(presets, render.presets_text(presets))
+        return
+    if action == "share":
+        members = tasks.project_share(args.project, args.member, args.role)
+        out(members, "\n".join(f"{k}: {v}" for k, v in sorted(members.items())) or "No explicit members.")
+        return
+    if action == "unshare":
+        members = tasks.project_unshare(args.project, args.member)
+        out(members, "\n".join(f"{k}: {v}" for k, v in sorted(members.items())) or "No explicit members.")
+        return
+    if action == "members":
+        members = tasks.project_members(args.project)
+        out(members, "\n".join(f"{k}: {v}" for k, v in sorted(members.items())) or "Workspace-open (no explicit members).")
         return
     if action in {"add", "set"}:
         names = ("description", "lead", "start", "target", "due", "goal", "managed_by")

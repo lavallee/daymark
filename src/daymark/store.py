@@ -1764,6 +1764,207 @@ class Store:
             return grant
         return None
 
+    # -- Phase 6: Personal planning overlays (C14), project roles (C01), and incremental sync (C10)
+
+    def set_overlay(self, workspace, actor, task_id, *, planned=None, focus=None, note=None, now=None):
+        """Store a per-actor private planning overlay over a shared task (C14)."""
+        if not isinstance(actor, str) or not 1 <= len(actor.strip()) <= 200:
+            invalid("Actor name required for overlay")
+        if focus is not None and (type(focus) is not int or not 1 <= focus <= 1_000_000_000):
+            invalid("Overlay focus must be a positive integer")
+        if note is not None and (not isinstance(note, str) or len(note) > 2000):
+            invalid("Overlay note must be at most 2,000 characters")
+        parsed_plan = Temporal.model_validate(planned).model_dump(mode="json") if planned is not None else None
+        key = f"overlay:{workspace}:{actor.strip()}:{task_id}"
+        with self._transaction(write=True):
+            entity = self.get(workspace, task_id)
+            if entity["kind"] != "task":
+                invalid("Planning overlays apply to tasks only")
+            record = {
+                "workspace": workspace,
+                "actor": actor.strip(),
+                "task_id": task_id,
+                "planned": parsed_plan,
+                "focus": focus,
+                "note": note.strip() if isinstance(note, str) and note.strip() else None,
+                "updated_at": normalize_now(now).isoformat(),
+            }
+            self.db.execute(
+                "INSERT INTO daymark_scheduler VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, canonical(record)),
+            )
+            return record
+
+    def clear_overlay(self, workspace, actor, task_id):
+        """Remove an actor's private planning overlay on a task."""
+        key = f"overlay:{workspace}:{actor.strip()}:{task_id}"
+        with self._transaction(write=True):
+            self.db.execute("DELETE FROM daymark_scheduler WHERE key=?", (key,))
+            return {"cleared": True, "task_id": task_id, "actor": actor.strip()}
+
+    def overlays(self, workspace, actor):
+        """Return all private planning overlays for one actor in a workspace."""
+        prefix = f"overlay:{workspace}:{actor.strip()}:"
+        with self._lock:
+            if not self._has_schema("daymark_scheduler"):
+                return {}
+            self._refuse_stale()
+            rows = self.db.execute(
+                "SELECT value FROM daymark_scheduler WHERE key LIKE ? ORDER BY key",
+                (prefix + "%",),
+            ).fetchall()
+            out = {}
+            for (raw,) in rows:
+                item = json.loads(raw)
+                out[item["task_id"]] = item
+            return out
+
+    def project_members(self, workspace, project_id):
+        """Explicit per-project role map {actor: role} (empty means workspace-open, C01)."""
+        key = f"project_members:{workspace}:{project_id}"
+        with self._lock:
+            if not self._has_schema("daymark_scheduler"):
+                return {}
+            self._refuse_stale()
+            row = self.db.execute("SELECT value FROM daymark_scheduler WHERE key=?", (key,)).fetchone()
+            return json.loads(row[0]) if row else {}
+
+    def set_project_member(self, workspace, project_id, actor, role):
+        """Grant or revoke a project role (owner, editor, viewer; None removes member)."""
+        if not isinstance(actor, str) or not 1 <= len(actor.strip()) <= 200:
+            invalid("Actor name required")
+        if role is not None and role not in {"owner", "editor", "viewer"}:
+            invalid("Project role must be owner, editor, viewer, or None")
+        key = f"project_members:{workspace}:{project_id}"
+        with self._transaction(write=True):
+            proj = self.get(workspace, project_id)
+            if proj["kind"] != "project":
+                invalid("Project roles belong to projects only")
+            row = self.db.execute("SELECT value FROM daymark_scheduler WHERE key=?", (key,)).fetchone()
+            members = json.loads(row[0]) if row else {}
+            if role is None:
+                members.pop(actor.strip(), None)
+            else:
+                members[actor.strip()] = role
+            if members:
+                self.db.execute(
+                    "INSERT INTO daymark_scheduler VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (key, canonical(members)),
+                )
+            else:
+                self.db.execute("DELETE FROM daymark_scheduler WHERE key=?", (key,))
+            return members
+
+    def project_access(self, workspace, project_id, actor, action="read"):
+        """Check whether an actor may read, write, or admin a project under C01 roles."""
+        if action not in {"read", "write", "admin"}:
+            invalid("Action must be read, write, or admin")
+        members = self.project_members(workspace, project_id)
+        if not members:
+            return {"allowed": True, "role": None, "rule": "open"}
+        role = members.get(actor)
+        allowed_roles = {
+            "read": {"owner", "editor", "viewer"},
+            "write": {"owner", "editor"},
+            "admin": {"owner"},
+        }[action]
+        return {"allowed": role in allowed_roles, "role": role, "rule": "project_members"}
+
+    def sync_pull(self, workspace, *, since=0):
+        """Export an incremental workspace sync bundle of entities changed after ``since`` (C10)."""
+        if type(since) is not int or since < 0:
+            invalid("since cursor must be a non-negative integer")
+        with self._lock:
+            if not self._has_schema():
+                return {"sync_version": 1, "workspace": workspace, "from_seq": since, "head": 0, "entities": [], "events": []}
+            self._refuse_stale()
+            head = self.head(workspace)
+            events = []
+            cursor = since
+            while len(events) < 10_000:
+                batch = self.events(workspace, after=cursor, limit=1000)
+                if not batch:
+                    break
+                events.extend(batch)
+                cursor = batch[-1]["seq"]
+                if cursor >= head:
+                    break
+            if since == 0:
+                entities = self.list(workspace, include_archived=True)
+            else:
+                touched = sorted({e["entity_id"] for e in events if e.get("entity_id")})
+                entities = []
+                for eid in touched:
+                    try:
+                        entities.append(self.get(workspace, eid))
+                    except DomainError as exc:
+                        if exc.code != "not_found":
+                            raise
+            return {
+                "sync_version": 1,
+                "workspace": workspace,
+                "from_seq": since,
+                "head": head,
+                "entities": entities,
+                "events": events,
+            }
+
+    def sync_push(self, workspace, bundle):
+        """Apply an incremental sync bundle without silently overwriting diverged records (C10)."""
+        if not isinstance(bundle, dict) or bundle.get("sync_version") != 1:
+            invalid("Invalid sync bundle; expected sync_version=1")
+        incoming_ws = bundle.get("workspace")
+        if incoming_ws != workspace:
+            invalid(f"Sync bundle workspace ({incoming_ws}) does not match target workspace ({workspace})")
+        entities = bundle.get("entities")
+        if not isinstance(entities, list):
+            invalid("Sync bundle requires an entities list")
+        applied, unchanged, conflicts = [], [], []
+        with self._transaction(write=True):
+            for raw in entities:
+                validated = self._validated({**raw, "workspace": workspace})
+                eid = validated["id"]
+                row = self.db.execute(
+                    "SELECT data FROM daymark_entities WHERE workspace=? AND id=?",
+                    (workspace, eid),
+                ).fetchone()
+                if row is None:
+                    self._put(validated)
+                    applied.append(eid)
+                    continue
+                local = json.loads(row[0])
+                if local == validated:
+                    unchanged.append(eid)
+                    continue
+                if validated["version"] > local["version"]:
+                    # Verify remote event history includes local's version or clean fast-forward
+                    # (if local updated_at > remote updated_at at same/lower version, it's a divergence).
+                    if local["updated_at"] > validated["updated_at"]:
+                        conflicts.append({
+                            "id": eid,
+                            "local_version": local["version"],
+                            "remote_version": validated["version"],
+                            "reason": "diverged_timestamp",
+                        })
+                        continue
+                    self._put(validated)
+                    applied.append(eid)
+                else:
+                    conflicts.append({
+                        "id": eid,
+                        "local_version": local["version"],
+                        "remote_version": validated["version"],
+                        "reason": "diverged_version",
+                    })
+            return {
+                "applied": applied,
+                "unchanged": unchanged,
+                "conflicts": conflicts,
+                "head": self.head(workspace),
+            }
+
     def _workspace_fields_locked(self, workspace):
         if not self._has_schema("daymark_scheduler"):
             return []

@@ -211,6 +211,7 @@ In MCP, pass `forecast=skip` or `forecast=done` to `daymark_view` with
   means timeout, which is not an answer.
 - `daymark followup ID "Check the build" --in 10min` leaves ready work for a
   later agent session. Intervals are `10min`, `2h`, `1d`.
+- `daymark overlay set|list|clear` stores private per-actor planning overlays over shared tasks; `daymark project share|unshare|members` manages optional per-project roles (`owner`, `editor`, `viewer`); `daymark sync pull|push` transfers incremental bundles across machines without silently overwriting conflicts.
 - `daymark ask` accepts `--kind` (`decide`, `approve`, `do`, `credential`, `review`, `set`, `session`, `fyi`), `--intent`, `--end-state`, and `--grant-scope`. `daymark grant add|list|revoke` and `answer --make-standing` manage visible, revocable standing grants (creatable by people or agents). `daymark prepare ANCHOR --step "Title:Nd"` generates backward-dated preparation proposals.
 - `daymark park ID [--note TEXT]` shelves an open or waiting task without
   cancelling it (`resume ID` restores it). `daymark wait ID --on WHO --asked-on D

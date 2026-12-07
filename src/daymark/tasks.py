@@ -1193,6 +1193,46 @@ class Tasks:
         """Restrict named actors to proposing tasks rather than creating open tasks directly."""
         return self.engine.set_propose_only(*self._ws, list(actors))
 
+    def overlay_set(self, task_id, *, plan=None, focus=None, note=None):
+        """Set this actor's private planning overlay over a shared task (C14)."""
+        parsed_plan = parse_when(plan, self.timezone, self._now) if isinstance(plan, str) and plan else plan
+        return self.engine.set_overlay(
+            *self._ws, self._me() or self.actor, task_id,
+            planned=parsed_plan, focus=focus, note=note, now=self.now(),
+        )
+
+    def overlay_clear(self, task_id):
+        """Clear this actor's private planning overlay on a task."""
+        return self.engine.clear_overlay(*self._ws, self._me() or self.actor, task_id)
+
+    def overlays(self, actor=None):
+        """Read private planning overlays for this actor (or named actor) in this workspace."""
+        return self.engine.overlays(*self._ws, actor or self._me() or self.actor)
+
+    def project_share(self, project_id, actor, role="editor"):
+        """Grant a project role (owner, editor, viewer) to an actor (C01)."""
+        return self.engine.set_project_member(*self._ws, project_id, actor, role)
+
+    def project_unshare(self, project_id, actor):
+        """Remove an actor's explicit role from a project."""
+        return self.engine.set_project_member(*self._ws, project_id, actor, None)
+
+    def project_members(self, project_id):
+        """Read a project's explicit member role map."""
+        return self.engine.project_members(*self._ws, project_id)
+
+    def project_access(self, project_id, actor=None, action="read"):
+        """Check whether an actor can read, write, or admin a project."""
+        return self.engine.project_access(*self._ws, project_id, actor or self._me() or self.actor, action)
+
+    def sync_pull(self, *, since=0):
+        """Export an incremental multi-machine sync bundle (C10)."""
+        return self.engine.sync_pull(*self._ws, since=since)
+
+    def sync_push(self, bundle):
+        """Apply an incremental multi-machine sync bundle with explicit conflict reporting (C10)."""
+        return self.engine.sync_push(*self._ws, bundle)
+
     def prepare(self, anchor_id, steps, *, op=None):
         """Generate backward-dated preparation tasks as proposals from a dated anchor (K5).
 
@@ -1321,6 +1361,12 @@ class Tasks:
                 return False
             if task["next_move"] == "person" and for_person(task):
                 return True
+            if task["next_move"] == "answer" and not coordination.open_question(task):
+                if for_person(task):
+                    return True
+                # Rev-projected answer commitments live in workspace "rev" with metadata.rev
+                if self.workspace == "rev" and (task.get("metadata") or {}).get("rev"):
+                    return True
             return task.get("delegate_id") == assignee and task["next_move"] in (None, "agent")
 
         candidates = (task for task in tasks.values() if for_actor_todo(task))

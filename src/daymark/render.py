@@ -1313,6 +1313,8 @@ Commands (add --json to any for structured output)
   daymark ask ID "question" --to WHO [--kind decide|approve|do|credential|review|set|session|fyi] [--grant-scope S]
   daymark grant add --scope S [--for WHO] / grant list / grant revoke ID
   daymark prepare ANCHOR_ID --step "Title:Nd"   backward-dated preparation proposals
+  daymark overlay set ID [--plan D] [--focus N] / overlay list / overlay clear ID
+  daymark project share P --actor WHO --role owner|editor|viewer / sync pull|push
                                     hand a decision to someone; it joins their `ready --move answer`
   daymark answer ID ["text"] [--choice N] [--heard-from WHO] [--if-question KEY]
                                     answer it; the task returns to whoever moves next.
