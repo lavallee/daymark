@@ -1930,23 +1930,76 @@ class Tasks:
             op=op,
         )
 
-    def assess(self, id, state, *, evidence=None, op=None):
-        """Say how a condition stands, with the evidence for saying so."""
+    def assess(self, id, state, *, evidence=None, evidence_refs=None, op=None):
+        """Say how a condition stands, with the evidence and optional citable source refs."""
         retry = self._retry_context(op, "update", id)
         current = retry["before"] if retry else self.get(id)
         if current["kind"] != "condition":
             raise DomainError("invalid", "Only a condition can be assessed")
         base = self._op_id(op)
         evidence_op = self._part_id(base, "evidence")
+        update_fields = {"condition": state}
+        if evidence_refs is not None:
+            refs = [r.strip() for r in evidence_refs if isinstance(r, str) and r.strip()]
+            update_fields["metadata"] = {**current["metadata"], "daymark.evidence_refs": refs}
         if evidence:
             return self._paired_actions(
-                id, (base, "update", {"condition": state}),
+                id, (base, "update", update_fields),
                 (evidence_op, "note", {"text": evidence, "author": self.actor}),
                 retryable=op is not None,
             )
         if retry and self._retry_context(evidence_op, "note", id):
             raise DomainError("conflict", "Operation ID belongs to an assessment with evidence")
-        return self._act(id, "update", {"condition": state}, op=op)
+        return self._act(id, "update", update_fields, op=op)
+
+    def set_bottleneck(self, goal_id, condition_id, *, reason=None, op=None):
+        """Name the live bottleneck condition on a goal, checking that it belongs to that goal (S2)."""
+        goal = self.get(goal_id)
+        if goal["kind"] != "goal":
+            raise DomainError("invalid", "Bottleneck can only be set on a goal")
+        cond = self.get(condition_id)
+        if cond["kind"] != "condition" or cond.get("goal_id") != goal_id or cond["archived"] or cond["status"] == "cancelled":
+            raise DomainError("invalid", "Bottleneck must name a live condition of this goal")
+        payload = {"condition_id": condition_id, "reason": reason.strip() if isinstance(reason, str) and reason.strip() else None}
+        return self.edit(goal_id, metadata={**goal["metadata"], "daymark.bottleneck": payload}, op=op)
+
+    def daily_opening(self, date=None, *, for_actor=None, limit=8):
+        """System-generated daily opening ritual (S1)."""
+        from . import rituals
+
+        return rituals.daily_opening(self, date=date, for_actor=for_actor, limit=limit)
+
+    def daily_close(self, date=None, *, record_note=False, op=None):
+        """System-generated daily close ritual (S1)."""
+        from . import rituals
+
+        return rituals.daily_close(self, date=date, record_note=record_note, op=op)
+
+    def maintenance(self, *, stale_days=14):
+        """System-generated periodic maintenance ritual (S1)."""
+        from . import rituals
+
+        return rituals.maintenance(self, stale_days=stale_days)
+
+    def propose_suggestions(self, advice, *, op=None):
+        """Turn Advice.suggestions into proposed tasks with idempotent source references (S1)."""
+        suggestions = advice.suggestions if hasattr(advice, "suggestions") else advice.get("suggestions", [])
+        created = []
+        base = self._op_id(op) if op else None
+        for idx, item in enumerate(suggestions, start=1):
+            title = item.title if hasattr(item, "title") else item["title"]
+            strategy = item.strategy if hasattr(item, "strategy") else item.get("strategy", "strategy")
+            reason = item.reason if hasattr(item, "reason") else item.get("reason", "")
+            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or str(idx)
+            created.append(
+                self.propose(
+                    title,
+                    description=reason or None,
+                    source=f"daymark:suggestion:{strategy}:{slug}",
+                    op=f"{base}:{idx}" if base else None,
+                )
+            )
+        return created
 
     def explore(self, goal=None, *, scope=None):
         """Conditions behind a goal, which are next, and where nothing is moving."""

@@ -890,6 +890,44 @@ def actors_text(items) -> str:
     return "\n".join(lines)
 
 
+def ritual_text(view) -> str:
+    kind = view["ritual"]
+    if kind == "opening":
+        lines = [f"Daily opening — {view['date']}"]
+        lines.append(day_text(view["day"]))
+        lines.append(f"Today actions ({len(view['today_actions'])}):")
+        for item in view["today_actions"]:
+            lines.append(f"  {item['id']}  {item['title']}")
+        if view["decisions"]:
+            lines.append(f"Decisions ({len(view['decisions'])}):")
+            for q in view["decisions"]:
+                lines.append(f"  {q['id']}  {q['question']}")
+        if view["due_nudges"]:
+            lines.append(f"Due nudges ({len(view['due_nudges'])}):")
+            for n in view["due_nudges"]:
+                lines.append(f"  {n['id']}  {n['title']} (waiting on {n['waiting_on']})")
+        return "\n".join(lines)
+    if kind == "close":
+        lines = [view["receipt"]]
+        for item in view["completed"]:
+            dur = f" ({item['actual_duration_minutes']}m)" if item.get("actual_duration_minutes") else ""
+            lines.append(f"  done  {item['id']}  {item['title']}{dur}")
+        return "\n".join(lines)
+    lines = [
+        (
+            f"Maintenance (stale >= {view['stale_days']}d): "
+            f"{len(view['stale'])} stale, {len(view['due_nudges'])} due nudges, "
+            f"{len(view['projects_without_next_action'])} projects without next action, "
+            f"{len(view['to_reassess'])} conditions to reassess"
+        )
+    ]
+    for item in view["stale"]:
+        lines.append(f"  stale {item['age_days']}d  {item['id']}  {item['title']}")
+    for proj in view["projects_without_next_action"]:
+        lines.append(f"  no next action  {proj['id']}  {proj['title']}")
+    return "\n".join(lines)
+
+
 def grants_text(items) -> str:
     if not items:
         return "No standing grants."

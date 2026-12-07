@@ -54,7 +54,7 @@ SIMPLE = {
     "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim", "take", "release", "note", "wait",
     "ask", "answer", "watch", "followup", "inbox", "digest", "seen",
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
-    "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "plan", "move", "changes", "goal", "goals",
+    "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "ritual", "plan", "move", "changes", "goal", "goals",
     "tree", "advise", "profile", "strategies", "condition", "assess", "explore",
 }  # fmt: skip
 
@@ -360,6 +360,17 @@ def _simple_commands(sub) -> None:
     grant_list.add_argument("--all", dest="include_revoked", action="store_true", help="Include revoked and expired grants")
     grant_revoke = grant_actions.add_parser("revoke", help="Revoke a standing grant", parents=[common, write])
     grant_revoke.add_argument("grant_id")
+    ritual_cmd = sub.add_parser("ritual", help="System-generated daily opening, daily close, and maintenance rituals")
+    ritual_actions = ritual_cmd.add_subparsers(dest="action", required=True)
+    r_open = ritual_actions.add_parser("opening", help="Today's actions, capacity, decisions, and due nudges", parents=[common])
+    r_open.add_argument("date", nargs="?", help="Date (default: today)")
+    r_open.add_argument("--for", dest="for_", metavar="ACTOR", help="Actor whose inbox decisions to include")
+    r_open.add_argument("--limit", type=int, default=8)
+    r_close = ritual_actions.add_parser("close", help="Summarize completed work and remaining items", parents=[common, write])
+    r_close.add_argument("date", nargs="?", help="Date (default: today)")
+    r_close.add_argument("--record", action="store_true", help="Append the receipt to the day record")
+    r_maint = ritual_actions.add_parser("maintenance", help="Stale commitments, due nudges, and stuck projects", parents=[common])
+    r_maint.add_argument("--stale-days", type=int, default=14)
     prep = add("prepare", "Generate backward-dated preparation proposals from a dated anchor", writes=True)
     prep.add_argument("anchor_id")
     prep.add_argument("--step", action="append", required=True, metavar="TITLE:Nd", help='e.g. "Book van:21d" (repeatable)')
@@ -793,6 +804,8 @@ def _simple_write(args):
         return bool(args.apply or args.preset)
     if args.command == "day":
         return any(x is not None for x in (args.capacity, args.planned_tasks, args.title, args.note))
+    if args.command == "ritual":
+        return args.action == "close" and bool(args.record)
     return hasattr(args, "op")
 
 
@@ -1008,6 +1021,14 @@ def _simple(args, engine) -> int:
     elif name == "prepare":
         items = tasks.prepare(args.anchor_id, args.step, op=op)
         out([render.compact(x) for x in items], render.listing(items, now, "No proposals created."))
+    elif name == "ritual":
+        if args.action == "opening":
+            view = tasks.daily_opening(args.date, for_actor=args.for_, limit=args.limit)
+        elif args.action == "close":
+            view = tasks.daily_close(args.date, record_note=args.record, op=op)
+        else:
+            view = tasks.maintenance(stale_days=args.stale_days)
+        out(view, render.ritual_text(view))
     elif name == "followup":
         entity(tasks.followup(args.id, args.text, after=args.after, for_=args.for_, op=op))
     elif name == "inbox":
