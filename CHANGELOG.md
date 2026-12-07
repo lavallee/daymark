@@ -2,7 +2,7 @@
 
 Changes are recorded here using semantic versions. Until 1.0, review release notes carefully before upgrading an embedded application or stored database.
 
-## [Unreleased]
+## [0.10.0] - 2026-12-06
 
 - Add personal planning overlays (`daymark overlay set|list|clear`, C14),
   optional per-project roles (`daymark project share|unshare|members`, C01),
