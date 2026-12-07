@@ -54,7 +54,7 @@ SIMPLE = {
     "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim", "take", "release", "note", "wait",
     "ask", "answer", "watch", "followup", "inbox", "digest", "seen",
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
-    "focus", "unfocus", "project", "projects", "plan", "move", "changes", "goal", "goals",
+    "focus", "unfocus", "project", "projects", "actor", "plan", "move", "changes", "goal", "goals",
     "tree", "advise", "profile", "strategies", "condition", "assess", "explore",
 }  # fmt: skip
 
@@ -136,7 +136,10 @@ def _field_options(item: argparse.ArgumentParser, *, editing: bool) -> None:
     item.add_argument("--project", metavar="ID")
     item.add_argument("--goal", metavar="ID")
     item.add_argument(
-        "--assignee", metavar="WHO", help="A person's ID or exact name (an unknown name is refused)"
+        "--assignee", metavar="WHO", help="Accountable actor or person ID/name (unknown refused)"
+    )
+    item.add_argument(
+        "--delegate", metavar="WHO", help='Actor doing the work, distinct from assignee ("" clears)'
     )
     item.add_argument("--label", action="append", dest="labels", metavar="ID")
     item.add_argument("--context", action="append", dest="contexts", metavar="ID")
@@ -425,6 +428,23 @@ def _simple_commands(sub) -> None:
     configure.add_argument("--apply", metavar="FILE", help="JSON with stages, types, fields")
     configure.add_argument("--preset", metavar="NAME", help="Apply a preset's configuration")
     action("presets", "Starting configurations and what each sets", writes=False)
+
+    actor_cmd = sub.add_parser("actor", help="Register and list actors (people, agents, services)")
+    actor_actions = actor_cmd.add_subparsers(dest="action", required=True)
+    actor_add = actor_actions.add_parser(
+        "add", help="Register an actor in the workspace directory", parents=[common, write]
+    )
+    actor_add.add_argument("name", help="Display name")
+    actor_add.add_argument("--type", choices=["person", "agent", "service"], default="person")
+    actor_add.add_argument("--id", help="Choose the ID instead of a generated short one")
+    actor_add.add_argument("--alias", action="append", dest="aliases", metavar="NAME", help="Alias (repeatable)")
+    actor_add.add_argument("--principal", metavar="NAME", help="Messaging principal name")
+    actor_add.add_argument("--description", help="Optional note about this actor")
+    actor_list = actor_actions.add_parser(
+        "list", help="List registered actors", parents=[common]
+    )
+    actor_list.add_argument("--type", choices=["person", "agent", "service"])
+    actor_list.add_argument("--archived", action="store_true", help="Include archived actors")
     projects = add("projects", "Projects with their roll-ups and health")
     _scope_filter(projects, "Projects belonging to this scope, including all their members in counts")
     plan = add("plan", "One project: by stage, in its order, with roll-ups and health")
@@ -837,7 +857,7 @@ def _simple(args, engine) -> int:
         out(render.detail_data(ctx), render.show_text(ctx, now, workspace=tasks.workspace))
     elif name in {"add", "propose", "edit"}:
         names = ("due", "plan", "start", "target", "priority", "description", "after", "parent",
-                 "project", "goal", "assignee", "labels", "contexts", "waiting_on", "move",
+                 "project", "goal", "assignee", "delegate", "labels", "contexts", "waiting_on", "move",
                  "minutes", "scope", "stage", "milestone", "is_milestone", "type",
                  "advances")  # fmt: skip
         fields = {key: getattr(args, key) for key in names if getattr(args, key) is not None}
@@ -962,6 +982,15 @@ def _simple(args, engine) -> int:
         entity(tasks.remember(args.text, scope=args.scope, source=args.source, op=op))
     elif name == "project":
         _project(args, tasks, out, entity, op)
+    elif name == "actor":
+        if args.action == "add":
+            entity(tasks.actor_add(
+                args.name, type=args.type, id=args.id, aliases=args.aliases,
+                principal=args.principal, description=args.description, op=op,
+            ))
+        else:
+            items = tasks.actors(type=args.type, archived=args.archived)
+            out([render.compact(x) for x in items], render.actors_text(items))
     elif name == "goal":
         if args.action == "show":
             view = tasks.goal_plan(args.goal)

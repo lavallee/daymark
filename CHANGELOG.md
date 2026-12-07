@@ -2,6 +2,15 @@
 
 Changes are recorded here using semantic versions. Until 1.0, review release notes carefully before upgrading an embedded application or stored database.
 
+## [Unreleased]
+
+- Add a first-class workspace actor directory (`kind: actor` with `actor_type`,
+  `aliases`, and `messaging_principal`) and `daymark actor add` / `list`.
+- Separate accountable (`assignee_id`), doer (`delegate_id` / `--delegate`),
+  and derived `whose_move` (`views.whose_move`, reported by `show`), with
+  alias-aware resolution across `ask`, `inbox`, and `digest`. Schema upgrades
+  in place from 6 to 7.
+
 ## [0.8.3] - 2026-12-06
 
 - Show ready person-move tasks for their assignee or project lead in the inbox

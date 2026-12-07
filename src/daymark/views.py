@@ -44,6 +44,7 @@ LIST_FIELDS = (
     "type",
     "stage",
     "assignee_id",
+    "delegate_id",
 )
 # Scheduling and checklist facts for a task card. Detail bodies stay with show.
 CARD_FIELDS = LIST_FIELDS + (
@@ -65,6 +66,45 @@ def claim_holder(item, now) -> str | None:
     """The live claim owner, or None when unclaimed or the claim has lapsed."""
     if item["claimed_by"] and normalize_now(item["claim_until"]) > now:
         return item["claimed_by"]
+    return None
+
+
+def whose_move(item, *, project=None, now=None) -> dict | None:
+    """Derive whose move a live task is: actor, role and reason.
+
+    Precedence: open question, proposal decision, explicit wait, live claim,
+    explicit next_move (person/answer/agent), delegate (doer), then assignee
+    (accountable). Returns None for non-tasks, archived or finished work.
+    """
+    if item.get("kind") != "task" or item.get("archived") or item.get("status") in DONE:
+        return None
+    from . import coordination
+
+    question = coordination.open_question(item)
+    if question:
+        return {"actor": question.get("to"), "role": "answer", "reason": "question"}
+    lead = project.get("assignee_id") if isinstance(project, dict) else None
+    assignee = item.get("assignee_id")
+    delegate = item.get("delegate_id")
+    owner = assignee or lead
+    if item.get("status") == "proposed":
+        return {"actor": owner, "role": "decide", "reason": "proposal"}
+    if item.get("status") == "waiting":
+        return {"actor": item.get("waiting_on"), "role": "wait", "reason": "waiting"}
+    holder = claim_holder(item, normalize_now(now))
+    if holder:
+        return {"actor": holder, "role": "claim", "reason": "claimed"}
+    move = item.get("next_move")
+    if move == "person":
+        return {"actor": owner, "role": "person", "reason": "next_move"}
+    if move == "answer":
+        return {"actor": owner, "role": "answer", "reason": "next_move"}
+    if move == "agent":
+        return {"actor": delegate or assignee, "role": "agent", "reason": "next_move"}
+    if delegate:
+        return {"actor": delegate, "role": "delegate", "reason": "delegate"}
+    if assignee:
+        return {"actor": assignee, "role": "assignee", "reason": "assignee"}
     return None
 
 
@@ -835,6 +875,7 @@ def context(store, workspace, id, *, history=10, now=None, owner=None, actor=Non
         blocked = [ref for ref in item["depends_on"] if statuses.get(ref) not in DONE]
         children = list(_context_links(store, workspace, id, "parent_id", "title"))
         readiness = {}
+        move_info = {}
         if item["kind"] == "task":
             active = [x["id"] for x in children if x["kind"] == "task"
                       and not x["archived"] and x["status"] in ("open", "waiting")]
@@ -842,12 +883,15 @@ def context(store, workspace, id, *, history=10, now=None, owner=None, actor=Non
             readiness = {"readiness": {"ready": not reasons, "reasons": reasons, "active_children": active}}
             if cycle := blocker_cycle(store, workspace, item, held=blocked or active):
                 readiness["readiness"]["cycle"] = cycle
+            project = store.get(workspace, item["project_id"]) if item.get("project_id") else None
+            move_info = {"whose_move": whose_move(item, project=project, now=now)}
         return {
             **({"decision_access": store.decision_access(workspace, actor)}
                if actor is not None and item["status"] == "proposed" else {}),
             "entity": item,
             "review_token": store._review_token(workspace, id),
             **readiness,
+            **move_info,
             **resume_effects(item, now),
             "blocked_by": blocked,
             **({"blockers": blocker_previews(store, workspace, blocked)} if blocked else {}),

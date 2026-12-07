@@ -211,10 +211,16 @@ In MCP, pass `forecast=skip` or `forecast=done` to `daymark_view` with
   means timeout, which is not an answer.
 - `daymark followup ID "Check the build" --in 10min` leaves ready work for a
   later agent session. Intervals are `10min`, `2h`, `1d`.
-- `daymark inbox --for NAME` lists messages addressed to that exact actor name,
-  plus ready person-move tasks in `to_do`. The task section resolves a person
-  by ID or exact name ignoring case. It includes their assigned tasks and
-  unassigned tasks in projects they lead. Tasks in `to_answer` appear there once.
+- `daymark actor add "Name" [--type person|agent|service] [--alias A] [--principal P]`
+  and `daymark actor list` manage the workspace actor directory. Use `--assignee`
+  for the accountable owner and `--delegate` for the actor carrying out the work;
+  `show` reports the derived `whose_move`.
+- `daymark inbox --for NAME` lists messages addressed to that actor (matching
+  exact name or any alias/principal of a registered actor), plus ready
+  person-move tasks and delegated tasks in `to_do`. The task section resolves a
+  person or actor by ID, name, alias, or messaging principal ignoring case. It
+  includes their assigned tasks, unassigned tasks in projects they lead, and
+  tasks delegated to them. Tasks in `to_answer` appear there once.
   Messages include questions to answer, answers to your questions, ready
   follow-ups, and notes that mention `@NAME` with `--after CURSOR`. Use
   `--count` to start a turn only when `waking` is above zero.

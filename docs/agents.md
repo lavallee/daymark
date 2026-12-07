@@ -212,7 +212,8 @@ daymark propose "Check the smoke alarms" --plan +2w --source mail:message:42
 | `skip ID` | Pass over one visible open or waiting round of a recurring task. Use `cancel ID` to retire a one-off task. |
 | `wait ID --on WHO [--until D]` / `resume ID` | Park on a person or event. `resume` makes the task actionable now, lifting a start date that is still ahead. |
 | `defer ID D` | Hide until a date. The deadline does not move. |
-| `edit ID [--title T] [--due D] ...` | Change fields. `--due ""` clears a date. |
+| `edit ID [--title T] [--due D] [--assignee WHO] [--delegate WHO] ...` | Change fields. `--due ""` clears a date. `--assignee` names the accountable actor/person; `--delegate` names the actor doing the work. |
+| `actor add "Name" [--type person\|agent\|service] [--alias A] [--principal P]` / `actor list` | Register or list workspace actors. Assignments, `ask --to`, `inbox`, and `digest` resolve registered aliases and messaging principals to the canonical actor ID. |
 | `block ID --on OTHER` / `unblock ID --on OTHER` | Add or remove a dependency. A loop of explicit dependency links is refused. |
 | `accept ID` / `dismiss ID` | Decide a proposal. This is the person's decision. |
 | `remind ID "tomorrow 08:00" --to PERSON` | Schedule a timed reminder for an existing person or principal. Check its recipient, channel and pending state. The default worker records locally. |

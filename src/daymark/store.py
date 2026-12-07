@@ -67,10 +67,10 @@ def validate_snapshot_envelope(snapshot, workspace=None):
 
 # These are workspace-local entity references, not arbitrary metadata links.
 # Bumped whenever stored entities or derived tables need an in-place upgrade.
-SCHEMA = "6"
+SCHEMA = "7"
 _OPEN_TIMEOUT = 30
 # The first release that writes this schema. A file at this schema needs it or newer.
-RELEASE = "0.5.0"
+RELEASE = "0.9.0"
 STALE = (
     f"This database needs an upgrade to schema {SCHEMA}: open it once with daymark-core "
     f"{RELEASE} or newer (for example, `daymark --db FILE init`), and commit the upgrade if you own "
@@ -90,8 +90,9 @@ REVISION_TRIGGERS = (
 )
 
 REFS = {
-    "assignee_id": {"person", "principal"},
-    "beneficiary_ids": {"person", "principal"},
+    "assignee_id": {"person", "principal", "actor"},
+    "delegate_id": {"person", "principal", "actor"},
+    "beneficiary_ids": {"person", "principal", "actor"},
     "parent_id": {"task", "project", "goal"},
     "project_id": {"project"},
     "goal_id": {"goal"},
@@ -102,7 +103,7 @@ REFS = {
     "advances": {"condition"},
     "milestone_id": {"task"},
     "task_id": {"task"},
-    "recipient_id": {"person", "principal"},
+    "recipient_id": {"person", "principal", "actor"},
 }
 
 
@@ -712,26 +713,28 @@ class Store:
     # -- attention: who is asked, and what a reader has seen
 
     def addressed(self, workspace, name):
-        """Open tasks whose question or follow-up names ``name`` exactly.
+        """Open tasks whose question or follow-up names ``name`` (or any of a set of aliases).
 
         A question names who should answer (``to``) and who asked (``by``); a
-        follow-up names who it is for (``for``) and who left it (``by``). Names
-        match exactly: no case folding, no prefixes.
+        follow-up names who it is for (``for``) and who left it (``by``).
         """
-        if not isinstance(name, str) or not 1 <= len(name) <= 200:
+        names = [name] if isinstance(name, str) else list(name) if isinstance(name, (list, tuple, set, frozenset)) else []
+        if not names or any(not isinstance(n, str) or not 1 <= len(n) <= 200 for n in names):
             invalid("Name the actor in 1 to 200 characters")
+        names = sorted(set(names))
         with self._lock:
             if not self._has_schema():
                 return []
             self._refuse_stale()
             paths = ['$.metadata."daymark.question".to', '$.metadata."daymark.question".by',
                      '$.metadata."daymark.followup".for', '$.metadata."daymark.followup".by']
+            placeholders = ",".join("?" for _ in names)
             try:
                 rows = self.db.execute(
                     "SELECT data FROM daymark_entities WHERE workspace=? AND kind='task' AND archived=0 "
                     "AND status IN ('open','waiting') AND ("
-                    + " OR ".join("json_extract(data,?)=?" for _ in paths) + ") ORDER BY id",
-                    (workspace, *[x for path in paths for x in (path, name)]),
+                    + " OR ".join(f"json_extract(data,?) IN ({placeholders})" for _ in paths) + ") ORDER BY id",
+                    (workspace, *[x for path in paths for x in (path, *names)]),
                 ).fetchall()
             except sqlite3.OperationalError as exc:
                 if "no such function" not in str(exc):
@@ -2686,4 +2689,6 @@ def _seen_key(workspace, reader):
 def _names(entity, name):
     meta = entity.get("metadata") or {}
     question, followup = meta.get("daymark.question") or {}, meta.get("daymark.followup") or {}
-    return name in (question.get("to"), question.get("by"), followup.get("for"), followup.get("by"))
+    targets = {name} if isinstance(name, str) else set(name)
+    values = {question.get("to"), question.get("by"), followup.get("for"), followup.get("by")}
+    return bool(targets & values)

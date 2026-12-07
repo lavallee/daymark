@@ -29,6 +29,7 @@ _FIELDS = {
     "after": {"type": "array", "items": {"type": "string"}},
     "parent": {"type": "string"},
     "assignee": {"type": "string"},
+    "delegate": {"type": "string"},
     "contexts": {"type": "array", "items": {"type": "string"}},
     "project": {"type": "string"},
     "waiting_on": {"type": "string"},
@@ -62,7 +63,7 @@ TOOLS = [
         "name": "daymark_view",
         "annotations": {"readOnlyHint": True},
         "description": 'json=data. scope ""=unscoped. show id/source/forecast. ready project/explain. agenda local_day. '
-        "find source+scope. advise set/drop. profiles strategy. watch id/after/by: next change. inbox/digest by=actor.",
+        "find source+scope. advise set/drop. profiles strategy. watch id/after/by. inbox/digest by=actor.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -123,7 +124,7 @@ TOOLS = [
     },
     {
         "name": "daymark_add",
-        "description": "proposed:idea. assignee:person/principal ID/exact name. after:prerequisites. source:system:kind:id. " + _DATES + _DATE_FORMS + " every:day/week/month/year/weekdays/mon,thu.",
+        "description": "proposed:idea. assignee/delegate:actor ID/name. after:prereqs. source:sys:kind:id. " + _DATES + _DATE_FORMS + " every:day/week/month/year/weekdays/mon,thu.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -162,7 +163,7 @@ TOOLS = [
         "name": "daymark_act",
         "description": "note/done/release:text. wait:on/until. defer:until. block/unblock:on. "
         "take:no id. move:stage,place=after:ID|before:ID|first|last. assess:state/text. "
-        "remind:when,recipient; local log. ask:text,recipient,set,choice=recommended. answer:text/choice,inbox question_key. followup:text,when=2h. use_profile:id/set/drop. restore_profile:receipt id+expected_version.",
+        "remind:when,recipient. ask:text,recipient,set,choice=rec. answer:text/choice,question_key. followup:text,when=2h. use_profile:id/set/drop. restore_profile:id+expected_version.",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -441,6 +441,7 @@ class Entity(Model):
         "goal",
         "person",
         "principal",
+        "actor",
         "label",
         "context",
         "filter",
@@ -458,7 +459,13 @@ class Entity(Model):
     priority: int = Field(default=0, ge=0, le=4)
     description: str = Field(default="", max_length=100000)
     assignee_id: str | None = None
+    # The actor doing the work when distinct from the accountable assignee. Tasks only.
+    delegate_id: str | None = None
     beneficiary_ids: list[str] = Field(default_factory=list, max_length=100)
+    # Actor directory fields (kind="actor" only): role, aliases and messaging principal.
+    actor_type: Literal["person", "agent", "service"] | None = None
+    aliases: list[str] = Field(default_factory=list, max_length=50)
+    messaging_principal: str | None = Field(default=None, min_length=1, max_length=200)
     parent_id: str | None = None
     project_id: str | None = None
     goal_id: str | None = None
@@ -604,8 +611,20 @@ class Entity(Model):
             or self.type
             or self.values
             or self.milestone_id
+            or self.delegate_id is not None
         ):
-            raise ValueError("stage, rank, type, values and milestones belong to tasks")
+            raise ValueError("stage, rank, type, values, delegate_id and milestones belong to tasks")
+        if (self.kind == "actor") != (self.actor_type is not None):
+            raise ValueError("an actor, and only an actor, has an actor_type")
+        if self.kind != "actor" and (self.aliases or self.messaging_principal is not None):
+            raise ValueError("aliases and messaging_principal belong to actors")
+        if self.aliases:
+            cleaned = [a.strip() for a in self.aliases]
+            if any(not a or len(a) > 100 for a in cleaned):
+                raise ValueError("each alias is 1 to 100 non-blank characters")
+            if len({a.casefold() for a in cleaned}) != len(cleaned):
+                raise ValueError("actor aliases must be unique")
+            self.aliases = cleaned
         if self.kind != "goal" and self.measure is not None:
             raise ValueError("a measure belongs to a goal")
         if (self.kind == "condition") != (self.condition is not None):

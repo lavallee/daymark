@@ -442,13 +442,25 @@ class Tasks:
             getattr(exc, "status_code", None) == 404
         )
 
+    def _actor_match(self, item, wanted, fold_text):
+        if fold_text(item["title"].strip()) == wanted:
+            return True
+        if item["kind"] == "actor":
+            if any(fold_text(alias.strip()) == wanted for alias in item.get("aliases") or ()):
+                return True
+            principal = item.get("messaging_principal")
+            if principal and fold_text(principal.strip()) == wanted:
+                return True
+        return False
+
     def _person(self, value, *, inbox=False):
-        """A person's ID from an ID or a name (exact, ignoring case). An unknown name is
-        refused on writes. Inbox reads require a unique person and return None otherwise."""
+        """An actor or person's ID from an ID, name, alias, or messaging principal
+        (exact, ignoring case). An unknown name is refused on writes. Inbox reads
+        require a unique person or actor and return None otherwise."""
         try:
             found = self.engine.get(*self._ws, value)
-            if found["kind"] in {"person", "principal"}:
-                return found["id"] if not inbox or found["kind"] == "person" else None
+            if found["kind"] in {"person", "principal", "actor"}:
+                return found["id"] if not inbox or found["kind"] in {"person", "actor"} else None
         except Exception as exc:  # client and store raise different types
             if not self._missing(exc):
                 raise
@@ -457,23 +469,50 @@ class Tasks:
         wanted = fold_text(value.strip())
         matches = [
             item
-            for kind in ("person", "principal")
+            for kind in ("actor", "person", "principal")
             for item in self.engine.list(*self._ws, kind=kind)
-            if fold_text(item["title"].strip()) == wanted
+            if self._actor_match(item, wanted, fold_text)
         ]
         if inbox:
-            return matches[0]["id"] if len(matches) == 1 and matches[0]["kind"] == "person" else None
+            return (
+                matches[0]["id"]
+                if len(matches) == 1 and matches[0]["kind"] in {"person", "actor"}
+                else None
+            )
         if len(matches) > 1:
             raise DomainError(
-                "invalid", "Several people have that name; use an ID", sorted(item["id"] for item in matches)
+                "invalid", "Several actors or people have that name; use an ID", sorted(item["id"] for item in matches)
             )
         if matches:
             return matches[0]["id"]
         raise DomainError(
             "invalid",
-            "No person in this workspace has that ID or name",
-            ['Add them first: daymark add "NAME" --kind person'],
+            "No person or actor in this workspace has that ID or name",
+            ['Add them first: daymark actor add "NAME" --type person (or --kind person)'],
         )
+
+    def _actor_names(self, name):
+        """Resolve an actor name to (canonical_id, matching_names_set, actor_entity_or_None).
+
+        When ``name`` uniquely matches an actor record, all of its known spellings
+        (id, aliases, messaging_principal, plus the requested name) match in inbox
+        and digest reads. When no actor record matches, falls back to exact ``name``.
+        """
+        actor_id = self._person(name, inbox=True)
+        if actor_id is None:
+            return name, {name}, None
+        try:
+            entity = self.engine.get(*self._ws, actor_id)
+        except Exception as exc:
+            if not self._missing(exc):
+                raise
+            return name, {name}, None
+        if entity["kind"] != "actor":
+            return name, {name}, entity
+        names = {name, entity["id"], *(entity.get("aliases") or ())}
+        if entity.get("messaging_principal"):
+            names.add(entity["messaging_principal"])
+        return entity["id"], names, entity
 
     def _resolve(self, fields, *, retry=None):
         if "lead" in fields:  # A project's lead is its assignee.
@@ -481,22 +520,23 @@ class Tasks:
                 **{k: v for k, v in fields.items() if k != "lead"},
                 "assignee": fields["lead"],
             }
-        if requested := fields.get("assignee"):
-            saved = retry["result"].get("assignee_id") if retry else None
-            if requested == saved:
-                return fields
-            try:
-                person = self._person(requested)
-            except DomainError as exc:
-                if not saved or exc.code != "invalid":
-                    raise
-                person = None
-            if saved and person != saved:
-                raise DomainError(
-                    "conflict", "The assignee does not resolve to the person on this receipt",
-                    [f"The recorded assignee ID is {saved}. Use that ID to retry the original assignment."],
-                )
-            fields = {**fields, "assignee": person}
+        for field, target in (("assignee", "assignee_id"), ("delegate", "delegate_id")):
+            if requested := fields.get(field):
+                saved = retry["result"].get(target) if retry else None
+                if requested == saved:
+                    continue
+                try:
+                    resolved = self._person(requested)
+                except DomainError as exc:
+                    if not saved or exc.code != "invalid":
+                        raise
+                    resolved = None
+                if saved and resolved != saved:
+                    raise DomainError(
+                        "conflict", f"The {field} does not resolve to the actor on this receipt",
+                        [f"The recorded {field} ID is {saved}. Use that ID to retry the original assignment."],
+                    )
+                fields = {**fields, field: resolved}
         return fields
 
     def parse_values(self, project, pairs):
@@ -552,6 +592,10 @@ class Tasks:
                 out["goal_id"] = value or None
             elif key == "assignee":
                 out["assignee_id"] = value or None
+            elif key == "delegate":
+                out["delegate_id"] = value or None
+            elif key == "principal":
+                out["messaging_principal"] = value or None
             elif key == "labels":
                 out["label_ids"] = list(value)
             elif key == "contexts":
@@ -684,6 +728,40 @@ class Tasks:
 
     def memories(self):
         return self.engine.list(*self._ws, kind="memory")
+
+    def actor_add(
+        self,
+        name,
+        *,
+        type="person",
+        id=None,
+        aliases=None,
+        principal=None,
+        description=None,
+        op=None,
+    ):
+        """Register an actor (person, agent or service) in this workspace's directory."""
+        if not isinstance(name, str) or not name.strip():
+            raise DomainError("invalid", "An actor needs a display name")
+        return self.add(
+            name.strip(),
+            kind="actor",
+            id=id,
+            actor_type=type,
+            aliases=list(aliases) if aliases else [],
+            principal=principal,
+            description=description,
+            op=op,
+        )
+
+    def actors(self, *, type=None, archived=False):
+        """List registered actors in this workspace, optionally filtered by actor_type."""
+        if type is not None and type not in {"person", "agent", "service"}:
+            raise DomainError("invalid", "Actor type must be person, agent or service")
+        items = self.engine.list(*self._ws, kind="actor", include_archived=archived)
+        if type is not None:
+            items = [item for item in items if item.get("actor_type") == type]
+        return items
 
     def forget(self, id, *, op=None, expected_version=None, review_token=None):
         """Retire a remembered fact while retaining its archived record and history."""
@@ -879,6 +957,11 @@ class Tasks:
         shows in the decision queue instead of hiding behind a lease.
         """
         text, to, options = coordination.clean_question(question, to, options, recommend)
+        # Absorb registered actor aliases (e.g. coordination-lead -> coordination) while
+        # keeping free-text names working when no directory entry exists.
+        canonical_to, _names, actor_entity = self._actor_names(to)
+        if actor_entity and actor_entity["kind"] == "actor":
+            to = canonical_to
         request = {"ask": text, "to": to, "options": options, "recommend": recommend, "id": id}
         base, me = self._op_id(op), self._me()
 
@@ -1000,8 +1083,8 @@ class Tasks:
                 return events, cursor, head, False
         return events, cursor, head, cursor < head
 
-    def _inbox_to_do(self, name, now, questions):
-        assignee = self._person(name, inbox=True)
+    def _inbox_to_do(self, name, now, questions, *, actor_entity=None):
+        assignee = actor_entity["id"] if actor_entity else self._person(name, inbox=True)
         if assignee is None:
             return []
 
@@ -1030,33 +1113,40 @@ class Tasks:
                 leads[project_id] = project["assignee_id"] if project else None
             return leads[project_id] == assignee
 
-        candidates = (
-            task for task in tasks.values()
-            if task["next_move"] == "person" and task["id"] not in questions and for_person(task)
-        )
+        def for_actor_todo(task):
+            if task["id"] in questions:
+                return False
+            if task["next_move"] == "person" and for_person(task):
+                return True
+            return task.get("delegate_id") == assignee and task["next_move"] in (None, "agent")
+
+        candidates = (task for task in tasks.values() if for_actor_todo(task))
         return views.inbox_ready(candidates, tasks.values(), lookup, now, name)
 
     def inbox(self, name=None, *, after=None):
-        """What needs one actor now. Coordination messages match their exact name.
+        """What needs one actor now. Coordination messages match their exact name or
+        any alias of their registered actor record.
 
         Standing items need no cursor: questions put to ``name``, answers to
         questions ``name`` asked that nobody has acted on, and follow-ups for
         ``name`` that are ready, plus ready person-move tasks assigned to them
-        or inherited from projects they lead. Mentions of ``@name`` in notes are read from
-        the event log after ``after``; without it they are not scanned and the
-        returned cursor is the newest event, to save for the next read.
+        or inherited from projects they lead (and tasks delegated to them).
+        Mentions of ``@name`` in notes are read from the event log after ``after``;
+        without it they are not scanned and the returned cursor is the newest event,
+        to save for the next read.
         """
         name = name or self._me() or self.actor
+        canonical, names, actor_entity = self._actor_names(name)
         now = self.now()
         to_answer, answered, followups = [], [], []
-        for item in self._addressed(name):
+        for item in self._addressed(names if len(names) > 1 else name):
             meta = item.get("metadata") or {}
             question, follow = meta.get(coordination.QUESTION) or {}, meta.get(coordination.FOLLOWUP) or {}
-            if coordination.open_question(item) and question.get("to") == name:
+            if coordination.open_question(item) and question.get("to") in names:
                 to_answer.append(item)
-            elif coordination.answered_waiting(item, name):
+            elif any(coordination.answered_waiting(item, alias) for alias in names):
                 answered.append(item)
-            if (follow.get("for") or follow.get("by")) == name and item["status"] == "open" and not item["claimed_by"] \
+            if (follow.get("for") or follow.get("by")) in names and item["status"] == "open" and not item["claimed_by"] \
                     and start_has_arrived(item["earliest_start"], now):
                 followups.append(item)
         mentioned, more = [], False
@@ -1064,8 +1154,8 @@ class Tasks:
             cursor = self.activity(limit=1)["head"]
         else:
             events, cursor, _head, more = self._scan(after)
-            mentioned = [e for e in events if e.get("note") and e.get("actor") != name
-                         and coordination.mentions(e["note"]["text"], name)]
+            mentioned = [e for e in events if e.get("note") and e.get("actor") not in names
+                         and any(coordination.mentions(e["note"]["text"], alias) for alias in names)]
         lean = lambda items: [{k: x[k] for k in ("id", "title", "status", "version")} for x in items]
         def asked(item):
             return item["metadata"][coordination.QUESTION]
@@ -1074,13 +1164,13 @@ class Tasks:
         # consumer that records handled keys delivers each item once, even after
         # the task's version moves on.
         result = {
-            "for": name,
+            "for": canonical if actor_entity and actor_entity["kind"] == "actor" else name,
             "to_answer": [{**{k: x[k] for k in ("id", "title", "version")},
                            "key": coordination.inbox_question_key(self.workspace, x["id"], asked(x)),
                            "question": asked(x)["text"], "options": asked(x).get("options", []),
                            "from": asked(x).get("by")} for x in to_answer],
             "to_do": [{**task, "key": f"t:{self.workspace}:{task['id']}"}
-                      for task in lean(self._inbox_to_do(name, now, {x["id"] for x in to_answer}))],
+                      for task in lean(self._inbox_to_do(name, now, {x["id"] for x in to_answer}, actor_entity=actor_entity))],
             "answered": [{**{k: x[k] for k in ("id", "title", "version")},
                           "key": f"a:{self.workspace}:{x['id']}:{asked(x).get('id', '')}",
                           "question": asked(x)["text"], "answer": asked(x)["answer"]} for x in answered],

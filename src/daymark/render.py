@@ -811,9 +811,20 @@ def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
     if item["recurrence"]:
         rule = item["recurrence"]
         out.append(f"repeats: {rule['rule']} ({rule['mode']}, {rule['timezone']})")
-    for key in ("project_id", "parent_id", "goal_id", "assignee_id"):
-        if item[key]:
+    for key in ("project_id", "parent_id", "goal_id", "assignee_id", "delegate_id"):
+        if item.get(key):
             out.append(f"{key.removesuffix('_id')}: {item[key]}")
+    if item["kind"] == "actor":
+        if item.get("actor_type"):
+            out.append(f"actor_type: {item['actor_type']}")
+        if item.get("aliases"):
+            out.append("aliases: " + ", ".join(item["aliases"]))
+        if item.get("messaging_principal"):
+            out.append(f"principal: {item['messaging_principal']}")
+    if ctx.get("whose_move"):
+        wm = ctx["whose_move"]
+        who = wm["actor"] or "unassigned"
+        out.append(f"whose move: {who} ({wm['role']}, {wm['reason']})")
     for key, label in (("label_ids", "labels"), ("context_ids", "contexts")):
         if item.get(key):
             out.append(_single_line(label + ": " + ", ".join(item[key])))
@@ -846,6 +857,20 @@ def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
 
 def _plural(count: int, word: str) -> str:
     return f"{count} {word}" + ("" if count == 1 else "s")
+
+
+def actors_text(items) -> str:
+    if not items:
+        return "No actors."
+    lines = []
+    for item in items:
+        bits = [item.get("actor_type") or "actor"]
+        if item.get("aliases"):
+            bits.append("aliases: " + ", ".join(item["aliases"]))
+        if item.get("messaging_principal"):
+            bits.append("principal: " + item["messaging_principal"])
+        lines.append(f"{item['id']}  {item['title']}  [{'; '.join(bits)}]")
+    return "\n".join(lines)
 
 
 def _rollup_text(rollup: dict, health: dict | None = None) -> str:
@@ -1159,8 +1184,9 @@ Commands (add --json to any for structured output)
   Use an exact source in place of ID when given one. Refresh before a decision.
   daymark activity [--after CURSOR]  recent changes, or changes after a saved checkpoint
   daymark add "Title" [--due D] [--plan D] [--start D] [--every R] [-p 1-4]
-              [--after ID] [--parent ID] [--project ID] [--waiting-on WHO]
-              [--move person|answer|agent] [--minutes N] [--scope NAME] [--note TEXT]
+              [--after ID] [--parent ID] [--project ID] [--assignee WHO] [--delegate WHO]
+              [--waiting-on WHO] [--move person|answer|agent] [--minutes N] [--scope NAME] [--note TEXT]
+  daymark actor add "Name" [--type person|agent|service] [--alias A] [--principal P] / actor list
   daymark propose "Title" [...]     suggest; a person runs accept/dismiss ID [--if-review TOKEN]
   daymark policy --versioned       review local proposal deciders and their version
     policy --deciders NAME,NAME --if-version N --operation-id ID replaces the list.
