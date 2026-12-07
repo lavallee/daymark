@@ -1599,7 +1599,9 @@ class Tasks:
 
         def build(current, retry):
             self._check_wait_state(current, retry)
-            out = {"status": "open", "waiting_on": None, "waiting_detail": None}
+            out = {"status": "open", "waiting_on": None}
+            if current.get("waiting_detail") is not None:
+                out["waiting_detail"] = None
             if retry:
                 if current["earliest_start"] and not retry["result"]["earliest_start"]:
                     out["earliest_start"] = None
