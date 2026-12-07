@@ -2,6 +2,14 @@
 
 Changes are recorded here using semantic versions. Until 1.0, review release notes carefully before upgrading an embedded application or stored database.
 
+## [Unreleased]
+
+- Add personal planning overlays (`daymark overlay set|list|clear`, C14),
+  optional per-project roles (`daymark project share|unshare|members`, C01),
+  conflict-aware incremental multi-machine sync (`daymark sync pull|push`, C10),
+  and automatic surfacing of Rev-projected `next_move=answer` commitments in
+  `inbox --for PERSON`.
+
 ## [0.9.0] - 2026-12-06
 
 > **One-way schema upgrade (schema 6 → 7):** Back up existing databases before
