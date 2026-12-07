@@ -2,7 +2,12 @@
 
 Changes are recorded here using semantic versions. Until 1.0, review release notes carefully before upgrading an embedded application or stored database.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-06
+
+> **One-way schema upgrade (schema 6 → 7):** Back up existing databases before
+> installing or opening with `0.9.0`: `daymark backup --file BEFORE.sqlite3`.
+> Opening a writable `Store` upgrades entities in place without altering
+> versions or event history. Older releases will refuse schema 7 files.
 
 - Add S1–S2 rituals (`daymark ritual opening|close|maintenance`),
   `propose_suggestions`, goal bottlenecks (`set_bottleneck`), and citable
