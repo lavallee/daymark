@@ -442,13 +442,25 @@ class Tasks:
             getattr(exc, "status_code", None) == 404
         )
 
+    def _actor_match(self, item, wanted, fold_text):
+        if fold_text(item["title"].strip()) == wanted:
+            return True
+        if item["kind"] == "actor":
+            if any(fold_text(alias.strip()) == wanted for alias in item.get("aliases") or ()):
+                return True
+            principal = item.get("messaging_principal")
+            if principal and fold_text(principal.strip()) == wanted:
+                return True
+        return False
+
     def _person(self, value, *, inbox=False):
-        """A person's ID from an ID or a name (exact, ignoring case). An unknown name is
-        refused on writes. Inbox reads require a unique person and return None otherwise."""
+        """An actor or person's ID from an ID, name, alias, or messaging principal
+        (exact, ignoring case). An unknown name is refused on writes. Inbox reads
+        require a unique person or actor and return None otherwise."""
         try:
             found = self.engine.get(*self._ws, value)
-            if found["kind"] in {"person", "principal"}:
-                return found["id"] if not inbox or found["kind"] == "person" else None
+            if found["kind"] in {"person", "principal", "actor"}:
+                return found["id"] if not inbox or found["kind"] in {"person", "actor"} else None
         except Exception as exc:  # client and store raise different types
             if not self._missing(exc):
                 raise
@@ -457,23 +469,50 @@ class Tasks:
         wanted = fold_text(value.strip())
         matches = [
             item
-            for kind in ("person", "principal")
+            for kind in ("actor", "person", "principal")
             for item in self.engine.list(*self._ws, kind=kind)
-            if fold_text(item["title"].strip()) == wanted
+            if self._actor_match(item, wanted, fold_text)
         ]
         if inbox:
-            return matches[0]["id"] if len(matches) == 1 and matches[0]["kind"] == "person" else None
+            return (
+                matches[0]["id"]
+                if len(matches) == 1 and matches[0]["kind"] in {"person", "actor"}
+                else None
+            )
         if len(matches) > 1:
             raise DomainError(
-                "invalid", "Several people have that name; use an ID", sorted(item["id"] for item in matches)
+                "invalid", "Several actors or people have that name; use an ID", sorted(item["id"] for item in matches)
             )
         if matches:
             return matches[0]["id"]
         raise DomainError(
             "invalid",
-            "No person in this workspace has that ID or name",
-            ['Add them first: daymark add "NAME" --kind person'],
+            "No person or actor in this workspace has that ID or name",
+            ['Add them first: daymark actor add "NAME" --type person (or --kind person)'],
         )
+
+    def _actor_names(self, name):
+        """Resolve an actor name to (canonical_id, matching_names_set, actor_entity_or_None).
+
+        When ``name`` uniquely matches an actor record, all of its known spellings
+        (id, aliases, messaging_principal, plus the requested name) match in inbox
+        and digest reads. When no actor record matches, falls back to exact ``name``.
+        """
+        actor_id = self._person(name, inbox=True)
+        if actor_id is None:
+            return name, {name}, None
+        try:
+            entity = self.engine.get(*self._ws, actor_id)
+        except Exception as exc:
+            if not self._missing(exc):
+                raise
+            return name, {name}, None
+        if entity["kind"] != "actor":
+            return name, {name}, entity
+        names = {name, entity["id"], *(entity.get("aliases") or ())}
+        if entity.get("messaging_principal"):
+            names.add(entity["messaging_principal"])
+        return entity["id"], names, entity
 
     def _resolve(self, fields, *, retry=None):
         if "lead" in fields:  # A project's lead is its assignee.
@@ -481,22 +520,23 @@ class Tasks:
                 **{k: v for k, v in fields.items() if k != "lead"},
                 "assignee": fields["lead"],
             }
-        if requested := fields.get("assignee"):
-            saved = retry["result"].get("assignee_id") if retry else None
-            if requested == saved:
-                return fields
-            try:
-                person = self._person(requested)
-            except DomainError as exc:
-                if not saved or exc.code != "invalid":
-                    raise
-                person = None
-            if saved and person != saved:
-                raise DomainError(
-                    "conflict", "The assignee does not resolve to the person on this receipt",
-                    [f"The recorded assignee ID is {saved}. Use that ID to retry the original assignment."],
-                )
-            fields = {**fields, "assignee": person}
+        for field, target in (("assignee", "assignee_id"), ("delegate", "delegate_id")):
+            if requested := fields.get(field):
+                saved = retry["result"].get(target) if retry else None
+                if requested == saved:
+                    continue
+                try:
+                    resolved = self._person(requested)
+                except DomainError as exc:
+                    if not saved or exc.code != "invalid":
+                        raise
+                    resolved = None
+                if saved and resolved != saved:
+                    raise DomainError(
+                        "conflict", f"The {field} does not resolve to the actor on this receipt",
+                        [f"The recorded {field} ID is {saved}. Use that ID to retry the original assignment."],
+                    )
+                fields = {**fields, field: resolved}
         return fields
 
     def parse_values(self, project, pairs):
@@ -505,8 +545,10 @@ class Tasks:
         An empty value clears the field. Unknown fields are left for the engine to
         refuse with the list of declared ones."""
         declared = {}
+        if hasattr(self.engine, "workspace_fields"):
+            declared.update({f["id"]: f for f in self.engine.workspace_fields(*self._ws)})
         if project:
-            declared = {f["id"]: f for f in self.engine.get(*self._ws, project)["fields"]}
+            declared.update({f["id"]: f for f in self.engine.get(*self._ws, project)["fields"]})
         out = {}
         for pair in pairs or []:
             key, sep, text = pair.partition("=")
@@ -552,12 +594,22 @@ class Tasks:
                 out["goal_id"] = value or None
             elif key == "assignee":
                 out["assignee_id"] = value or None
+            elif key == "delegate":
+                out["delegate_id"] = value or None
+            elif key == "principal":
+                out["messaging_principal"] = value or None
             elif key == "labels":
                 out["label_ids"] = list(value)
             elif key == "contexts":
                 out["context_ids"] = list(value)
             elif key == "minutes":
                 out["estimate_minutes"] = value
+            elif key == "actual_minutes":
+                out["actual_duration_minutes"] = value
+            elif key == "capacity":
+                out["capacity_minutes"] = value
+            elif key == "planned_tasks":
+                out["planned_task_ids"] = list(value)
             elif key == "move":
                 out["next_move"] = value or None
             elif key in {"scope", "stage", "managed_by", "type"}:
@@ -685,6 +737,49 @@ class Tasks:
     def memories(self):
         return self.engine.list(*self._ws, kind="memory")
 
+    def actor_add(
+        self,
+        name,
+        *,
+        type="person",
+        id=None,
+        aliases=None,
+        principal=None,
+        description=None,
+        op=None,
+    ):
+        """Register an actor (person, agent or service) in this workspace's directory."""
+        if not isinstance(name, str) or not name.strip():
+            raise DomainError("invalid", "An actor needs a display name")
+        return self.add(
+            name.strip(),
+            kind="actor",
+            id=id,
+            actor_type=type,
+            aliases=list(aliases) if aliases else [],
+            principal=principal,
+            description=description,
+            op=op,
+        )
+
+    def workspace_fields(self):
+        """List workspace-level typed field declarations (K3)."""
+        return self.engine.workspace_fields(*self._ws)
+
+    def set_workspace_fields(self, fields):
+        """Set workspace-level typed field declarations (list of dicts or CLI spec string)."""
+        parsed = parse_fields(fields) if isinstance(fields, str) else list(fields)
+        return self.engine.set_workspace_fields(*self._ws, parsed)
+
+    def actors(self, *, type=None, archived=False):
+        """List registered actors in this workspace, optionally filtered by actor_type."""
+        if type is not None and type not in {"person", "agent", "service"}:
+            raise DomainError("invalid", "Actor type must be person, agent or service")
+        items = self.engine.list(*self._ws, kind="actor", include_archived=archived)
+        if type is not None:
+            items = [item for item in items if item.get("actor_type") == type]
+        return items
+
     def forget(self, id, *, op=None, expected_version=None, review_token=None):
         """Retire a remembered fact while retaining its archived record and history."""
         return self._act(id, "forget", op=op, expected_version=expected_version, review_token=review_token)
@@ -749,8 +844,32 @@ class Tasks:
             retryable=op is not None, expected_version=expected_version,
         )
 
-    def done(self, id, *, note=None, op=None, expected_version=None):
-        return self._with_note(id, "complete", {}, note, op, expected_version)
+    def done(self, id, *, note=None, actual_minutes=None, op=None, expected_version=None):
+        fields = {"actual_duration_minutes": actual_minutes} if actual_minutes is not None else {}
+        return self._with_note(id, "complete", fields, note, op, expected_version)
+
+    def park(self, id, *, note=None, op=None, expected_version=None, review_token=None):
+        """Shelve an open or waiting task without cancelling it. Resume to make it active again."""
+        def build(current, retry):
+            self._check_wait_state(current, retry)
+            if current["kind"] != "task":
+                raise DomainError("invalid", "Only tasks can be parked")
+            if current["status"] == "proposed":
+                raise DomainError("invalid", "Accept or dismiss a proposal first")
+            return {"status": "parked"}
+
+        if note:
+            base = self._op_id(op)
+            current = self.engine.get(*self._ws, id)
+            self._check_wait_state(current, None)
+            if current["kind"] != "task":
+                raise DomainError("invalid", "Only tasks can be parked")
+            if current["status"] == "proposed":
+                raise DomainError("invalid", "Accept or dismiss a proposal first")
+            return self._with_note(id, "update", {"status": "parked"}, note, base, expected_version)
+        return self._act(
+            id, "update", build=build, op=op, expected_version=expected_version, review_token=review_token
+        )
 
     def skip(self, id, *, op=None):
         """Pass over one occurrence of a recurring task without recording completion."""
@@ -871,16 +990,63 @@ class Tasks:
             if retry or error["code"] != "conflict" or attempt == 3 or not changed:
                 raise DomainError(error["code"], error["message"], error["details"])
 
-    def ask(self, id, question, *, to, options=(), recommend=None, op=None):
+    def ask(
+        self,
+        id,
+        question,
+        *,
+        to,
+        options=(),
+        recommend=None,
+        kind=None,
+        intent=None,
+        end_state=None,
+        grant_scope=None,
+        op=None,
+    ):
         """Put a question to a person or another actor and hand the task to them.
 
         The question joins the notes, the task becomes theirs to answer
         (``next_move`` answer) and the asker's claim is given back, so the task
-        shows in the decision queue instead of hiding behind a lease.
+        shows in the decision queue instead of hiding behind a lease. When
+        ``grant_scope`` matches an active standing grant, the ask is auto-approved
+        with an audit note instead of blocking.
         """
-        text, to, options = coordination.clean_question(question, to, options, recommend)
-        request = {"ask": text, "to": to, "options": options, "recommend": recommend, "id": id}
+        text, to, options = coordination.clean_question(
+            question,
+            to,
+            options,
+            recommend,
+            response_kind=kind,
+            intent=intent,
+            end_state=end_state,
+            grant_scope=grant_scope,
+        )
+        # Absorb registered actor aliases (e.g. coordination-lead -> coordination) while
+        # keeping free-text names working when no directory entry exists.
+        canonical_to, _names, actor_entity = self._actor_names(to)
+        if actor_entity and actor_entity["kind"] == "actor":
+            to = canonical_to
         base, me = self._op_id(op), self._me()
+        asker = me or self.actor
+        if grant_scope and hasattr(self.engine, "matching_grant"):
+            grant = self.engine.matching_grant(
+                *self._ws, scope=grant_scope, grantee=asker, response_kind=kind, now=self.now()
+            )
+            if grant:
+                updated = self.note(
+                    id,
+                    f"Auto-approved under standing grant {grant['id']} (scope={grant['scope']}, granted_by={grant['granted_by']}): {text}",
+                    op=base,
+                )
+                return {**updated, "auto_approved_by": grant["id"]}
+        request = {
+            "ask": text, "to": to, "options": options, "recommend": recommend, "id": id,
+            **({"kind": kind} if kind else {}),
+            **({"intent": intent} if intent else {}),
+            **({"end_state": end_state} if end_state else {}),
+            **({"grant_scope": grant_scope} if grant_scope else {}),
+        }
 
         def build(current):
             if current["kind"] != "task" or current["archived"] or current["status"] != "open":
@@ -896,8 +1062,12 @@ class Tasks:
                 raise DomainError("conflict", "Task is claimed by another owner")
             record = {
                 "id": uuid.uuid5(uuid.NAMESPACE_URL, "daymark:question:" + base).hex[:12],
-                "text": text, "to": to, "by": me or self.actor, "options": options,
+                "text": text, "to": to, "by": asker, "options": options,
                 "recommend": recommend, "resume": {"next_move": current["next_move"]},
+                **({"response_kind": kind} if kind else {}),
+                **({"intent": intent.strip()} if intent else {}),
+                **({"end_state": end_state.strip()} if end_state else {}),
+                **({"grant_scope": grant_scope.strip()} if grant_scope else {}),
             }
             steps = [("note", {"text": coordination.question_note(record), "author": self.actor})]
             if live:
@@ -910,11 +1080,24 @@ class Tasks:
 
         return self._sequence(id, base, request, build, replay=op is not None)
 
-    def answer(self, id, text=None, *, choice=None, heard_from=None, question_key=None, op=None):
+    def answer(
+        self,
+        id,
+        text=None,
+        *,
+        choice=None,
+        heard_from=None,
+        question_key=None,
+        make_standing=False,
+        grant_scope=None,
+        grant_rationale=None,
+        op=None,
+    ):
         """Answer the open question on a task and return it to whoever moves next.
 
         The actor who asked may only relay an answer it was given elsewhere,
         naming who gave it (``heard_from``). The record then says it was relayed.
+        When ``make_standing=True``, also records a visible, revocable standing grant.
         """
         if heard_from is not None and (not isinstance(heard_from, str) or not 1 <= len(heard_from.strip()) <= 200):
             raise DomainError("invalid", "Name who gave the answer, in 1 to 200 characters")
@@ -924,11 +1107,13 @@ class Tasks:
                 raise DomainError("invalid", "Use the question key from the inbox")
             request["question_key"] = question_key
         base, me = self._op_id(op), self._me()
+        captured_question = {}
 
         def build(current):
             question = coordination.open_question(current)
             if not question:
                 raise DomainError("conflict", "This task has no unanswered question")
+            captured_question.update(question)
             if question_key is not None and question_key != coordination.inbox_question_key(self.workspace, id, question):
                 raise DomainError("conflict", "The open question changed. Read the current question before answering.")
             if me is not None and question.get("by") == me and not heard_from:
@@ -955,7 +1140,108 @@ class Tasks:
                 }),
             ]
 
-        return self._sequence(id, base, request, build, replay=op is not None)
+        result = self._sequence(id, base, request, build, replay=op is not None)
+        if make_standing and hasattr(self.engine, "create_grant"):
+            scope = grant_scope or captured_question.get("grant_scope")
+            if not scope:
+                raise DomainError("invalid", "Making a standing grant requires a grant_scope")
+            grant = self.engine.create_grant(
+                *self._ws,
+                scope=scope,
+                grantee=captured_question.get("by") or "*",
+                response_kind=captured_question.get("response_kind"),
+                granted_by=heard_from.strip() if heard_from else me or self.actor,
+                rationale=grant_rationale or f"Standing grant from answer on {id}",
+                now=self.now(),
+            )
+            return {**result, "standing_grant": grant}
+        return result
+
+    def grant_add(self, scope, *, grantee="*", kind=None, rationale=None, expires_at=None, id=None):
+        """Create a visible, scoped, revocable standing grant (both people and agents may create)."""
+        exp = None
+        if expires_at:
+            parsed = parse_when(expires_at, self.timezone, self._now)
+            exp = parsed.get("at") or f"{parsed['date']}T23:59:59+00:00"
+        return self.engine.create_grant(
+            *self._ws,
+            scope=scope,
+            grantee=grantee,
+            response_kind=kind,
+            granted_by=self._me() or self.actor,
+            rationale=rationale,
+            expires_at=exp,
+            id=id,
+            now=self.now(),
+        )
+
+    def grant_revoke(self, grant_id):
+        """Revoke a standing grant while retaining its audit record."""
+        return self.engine.revoke_grant(
+            *self._ws, grant_id, revoked_by=self._me() or self.actor, now=self.now()
+        )
+
+    def grants(self, *, include_revoked=False):
+        """List standing grants in this workspace."""
+        return self.engine.list_grants(*self._ws, include_revoked=include_revoked, now=self.now())
+
+    def propose_only(self):
+        """List actors restricted to creating proposed tasks in this workspace."""
+        return self.engine.propose_only_actors(*self._ws)
+
+    def set_propose_only(self, actors):
+        """Restrict named actors to proposing tasks rather than creating open tasks directly."""
+        return self.engine.set_propose_only(*self._ws, list(actors))
+
+    def prepare(self, anchor_id, steps, *, op=None):
+        """Generate backward-dated preparation tasks as proposals from a dated anchor (K5).
+
+        Each step is either ``"Title:Nd"`` (e.g. ``"Book van:21d"``) or a dict with
+        ``title``, ``lead_days`` (non-negative int), and optional ``minutes``, ``assignee``.
+        """
+        from datetime import date as Date
+        from datetime import timedelta
+
+        anchor = self.engine.get(*self._ws, anchor_id)
+        temporal = anchor.get("deadline") or anchor.get("planned") or anchor.get("latest_target")
+        if not temporal:
+            raise DomainError("invalid", "Anchor needs a deadline, planned date, or target date")
+        anchor_date = Date.fromisoformat(temporal["date"] if temporal.get("date") else temporal["at"][:10])
+        if not steps:
+            raise DomainError("invalid", "Provide at least one preparation step")
+        created = []
+        base = self._op_id(op) if op else None
+        for idx, raw in enumerate(steps, start=1):
+            if isinstance(raw, str):
+                title, sep, lead = raw.rpartition(":")
+                if not sep or not title.strip() or not lead.strip().lower().endswith("d"):
+                    raise DomainError("invalid", 'Step format is "Title:Nd", such as "Book van:21d"')
+                try:
+                    lead_days = int(lead.strip()[:-1])
+                except ValueError:
+                    raise DomainError("invalid", "Lead days must be a whole number followed by d") from None
+                extra = {}
+            elif isinstance(raw, dict):
+                title = (raw.get("title") or "").strip()
+                lead_days = raw.get("lead_days")
+                extra = {k: v for k, v in raw.items() if k in {"minutes", "assignee", "delegate", "scope", "priority"}}
+            else:
+                raise DomainError("invalid", "Each step must be 'Title:Nd' or a dict")
+            if not title or type(lead_days) is not int or not 0 <= lead_days <= 3650:
+                raise DomainError("invalid", "Each step needs a title and lead_days between 0 and 3650")
+            plan_date = (anchor_date - timedelta(days=lead_days)).isoformat()
+            item = self.propose(
+                title.strip(),
+                project=anchor.get("project_id"),
+                milestone=anchor["id"] if anchor.get("milestone") else anchor.get("milestone_id"),
+                plan=plan_date,
+                description=f"Preparation ({lead_days}d before {anchor['id']}: {anchor['title']})",
+                source=f"daymark:prepare:{anchor['id']}:{idx}",
+                op=f"{base}:{idx}" if base else None,
+                **extra,
+            )
+            created.append(item)
+        return created
 
     def followup(self, id, text, *, after, for_=None, op=None):
         """Leave a task for an agent to pick up after an interval, about ``id``.
@@ -1000,8 +1286,8 @@ class Tasks:
                 return events, cursor, head, False
         return events, cursor, head, cursor < head
 
-    def _inbox_to_do(self, name, now, questions):
-        assignee = self._person(name, inbox=True)
+    def _inbox_to_do(self, name, now, questions, *, actor_entity=None):
+        assignee = actor_entity["id"] if actor_entity else self._person(name, inbox=True)
         if assignee is None:
             return []
 
@@ -1030,33 +1316,40 @@ class Tasks:
                 leads[project_id] = project["assignee_id"] if project else None
             return leads[project_id] == assignee
 
-        candidates = (
-            task for task in tasks.values()
-            if task["next_move"] == "person" and task["id"] not in questions and for_person(task)
-        )
+        def for_actor_todo(task):
+            if task["id"] in questions:
+                return False
+            if task["next_move"] == "person" and for_person(task):
+                return True
+            return task.get("delegate_id") == assignee and task["next_move"] in (None, "agent")
+
+        candidates = (task for task in tasks.values() if for_actor_todo(task))
         return views.inbox_ready(candidates, tasks.values(), lookup, now, name)
 
     def inbox(self, name=None, *, after=None):
-        """What needs one actor now. Coordination messages match their exact name.
+        """What needs one actor now. Coordination messages match their exact name or
+        any alias of their registered actor record.
 
         Standing items need no cursor: questions put to ``name``, answers to
         questions ``name`` asked that nobody has acted on, and follow-ups for
         ``name`` that are ready, plus ready person-move tasks assigned to them
-        or inherited from projects they lead. Mentions of ``@name`` in notes are read from
-        the event log after ``after``; without it they are not scanned and the
-        returned cursor is the newest event, to save for the next read.
+        or inherited from projects they lead (and tasks delegated to them).
+        Mentions of ``@name`` in notes are read from the event log after ``after``;
+        without it they are not scanned and the returned cursor is the newest event,
+        to save for the next read.
         """
         name = name or self._me() or self.actor
+        canonical, names, actor_entity = self._actor_names(name)
         now = self.now()
         to_answer, answered, followups = [], [], []
-        for item in self._addressed(name):
+        for item in self._addressed(names if len(names) > 1 else name):
             meta = item.get("metadata") or {}
             question, follow = meta.get(coordination.QUESTION) or {}, meta.get(coordination.FOLLOWUP) or {}
-            if coordination.open_question(item) and question.get("to") == name:
+            if coordination.open_question(item) and question.get("to") in names:
                 to_answer.append(item)
-            elif coordination.answered_waiting(item, name):
+            elif any(coordination.answered_waiting(item, alias) for alias in names):
                 answered.append(item)
-            if (follow.get("for") or follow.get("by")) == name and item["status"] == "open" and not item["claimed_by"] \
+            if (follow.get("for") or follow.get("by")) in names and item["status"] == "open" and not item["claimed_by"] \
                     and start_has_arrived(item["earliest_start"], now):
                 followups.append(item)
         mentioned, more = [], False
@@ -1064,8 +1357,8 @@ class Tasks:
             cursor = self.activity(limit=1)["head"]
         else:
             events, cursor, _head, more = self._scan(after)
-            mentioned = [e for e in events if e.get("note") and e.get("actor") != name
-                         and coordination.mentions(e["note"]["text"], name)]
+            mentioned = [e for e in events if e.get("note") and e.get("actor") not in names
+                         and any(coordination.mentions(e["note"]["text"], alias) for alias in names)]
         lean = lambda items: [{k: x[k] for k in ("id", "title", "status", "version")} for x in items]
         def asked(item):
             return item["metadata"][coordination.QUESTION]
@@ -1074,13 +1367,18 @@ class Tasks:
         # consumer that records handled keys delivers each item once, even after
         # the task's version moves on.
         result = {
-            "for": name,
+            "for": canonical if actor_entity and actor_entity["kind"] == "actor" else name,
             "to_answer": [{**{k: x[k] for k in ("id", "title", "version")},
                            "key": coordination.inbox_question_key(self.workspace, x["id"], asked(x)),
                            "question": asked(x)["text"], "options": asked(x).get("options", []),
-                           "from": asked(x).get("by")} for x in to_answer],
+                           "from": asked(x).get("by"),
+                           **({"response_kind": asked(x)["response_kind"]} if asked(x).get("response_kind") else {}),
+                           **({"intent": asked(x)["intent"]} if asked(x).get("intent") else {}),
+                           **({"end_state": asked(x)["end_state"]} if asked(x).get("end_state") else {}),
+                           **({"grant_scope": asked(x)["grant_scope"]} if asked(x).get("grant_scope") else {})}
+                          for x in to_answer],
             "to_do": [{**task, "key": f"t:{self.workspace}:{task['id']}"}
-                      for task in lean(self._inbox_to_do(name, now, {x["id"] for x in to_answer}))],
+                      for task in lean(self._inbox_to_do(name, now, {x["id"] for x in to_answer}, actor_entity=actor_entity))],
             "answered": [{**{k: x[k] for k in ("id", "title", "version")},
                           "key": f"a:{self.workspace}:{x['id']}:{asked(x).get('id', '')}",
                           "question": asked(x)["text"], "answer": asked(x)["answer"]} for x in answered],
@@ -1107,6 +1405,62 @@ class Tasks:
         reader = reader or self.actor
         through = self.activity(limit=1)["head"] if through is None else cursor_number(through)
         return self.engine.mark_seen(self.workspace, reader, through)
+
+    def unified_inbox(self, name=None, *, workspaces=None, push_mode="velocity"):
+        """Aggregate inbox items across workspaces with explicit reasons and push classification.
+
+        ``push_mode="velocity"`` (default) marks every waking item for immediate push
+        to maximize throughput; ``push_mode="selective"`` pushes only credential asks,
+        P1 items, and asks, batching the rest into a digest.
+        """
+        if push_mode not in {"velocity", "selective"}:
+            raise DomainError("invalid", "push_mode must be velocity or selective")
+        if workspaces is None:
+            if not hasattr(self.engine, "workspaces"):
+                ws_list = [self.workspace]
+            else:
+                ws_list = [w["workspace"] for w in self.engine.workspaces()]
+        else:
+            ws_list = list(workspaces)
+        target = name or self._me() or self.actor
+        items = []
+        per_workspace = {}
+        for ws in ws_list:
+            view = Tasks(self.engine, ws, actor=self.actor, timezone=self.timezone, now=self._now).inbox(target)
+            per_workspace[ws] = {"waking": view["waking"], "cursor": view["cursor"]}
+            for section, reason in (
+                ("to_answer", "asked"),
+                ("to_do", "assigned"),
+                ("answered", "answered"),
+                ("followups", "followup"),
+                ("mentions", "mentioned"),
+            ):
+                for entry in view[section]:
+                    if push_mode == "velocity":
+                        delivery = "push"
+                    else:
+                        urgent = (
+                            entry.get("response_kind") == "credential"
+                            or entry.get("priority") == 1
+                            or reason == "asked"
+                        )
+                        delivery = "push" if urgent else "digest"
+                    items.append({
+                        **entry,
+                        "workspace": ws,
+                        "section": section,
+                        "reason": reason,
+                        "delivery": delivery,
+                    })
+        return {
+            "for": target,
+            "push_mode": push_mode,
+            "workspaces": ws_list,
+            "items": items,
+            "push_count": sum(1 for i in items if i["delivery"] == "push"),
+            "digest_count": sum(1 for i in items if i["delivery"] == "digest"),
+            "per_workspace": per_workspace,
+        }
 
     def digest(self, reader=None):
         """What a person should know, without marking anything seen.
@@ -1174,13 +1528,36 @@ class Tasks:
         if current["status"] in {"completed", "cancelled"}:
             raise DomainError("conflict", f"This record is {current['status']}. Reopen it to restart work.")
 
-    def wait(self, id, on, *, until=None, op=None, expected_version=None, review_token=None):
-        """Park a task on someone or something else; optionally hide it until a date."""
+    def wait(
+        self,
+        id,
+        on,
+        *,
+        until=None,
+        asked_on=None,
+        next_nudge=None,
+        op=None,
+        expected_version=None,
+        review_token=None,
+    ):
+        """Park a task on someone or something else; optionally hide it until a date or track nudges."""
         def build(current, retry):
             self._check_wait_state(current, retry)
             changes = {"status": "waiting", "waiting_on": on}
             if until:
                 changes["earliest_start"] = parse_when(until, self.timezone, self._now, _replay=bool(retry))
+            if asked_on is not None or next_nudge is not None:
+                prev = current.get("waiting_detail") or {}
+                detail = {
+                    "asked_on": parse_when(asked_on, self.timezone, self._now, _replay=bool(retry))
+                    if asked_on
+                    else prev.get("asked_on") or parse_when("today", self.timezone, self._now, _replay=bool(retry)),
+                    "next_nudge": parse_when(next_nudge, self.timezone, self._now, _replay=bool(retry))
+                    if next_nudge
+                    else prev.get("next_nudge"),
+                    "nudge_count": prev.get("nudge_count", 0),
+                }
+                changes["waiting_detail"] = detail
             return changes
 
         return self._act(
@@ -1188,12 +1565,43 @@ class Tasks:
             review_token=review_token, date_keys=("earliest_start",) if isinstance(until, str) else (),
         )
 
+    def nudge(self, id, *, next_nudge=None, note=None, op=None, expected_version=None, review_token=None):
+        """Record a follow-up nudge on a waiting task and optionally schedule the next nudge."""
+        def build(current, retry):
+            self._check_wait_state(current, retry)
+            if current["kind"] != "task" or current["status"] != "waiting":
+                raise DomainError("conflict", "Nudge requires a waiting task")
+            prev = current.get("waiting_detail") or {}
+            detail = {
+                "asked_on": prev.get("asked_on") or parse_when("today", self.timezone, self._now, _replay=bool(retry)),
+                "next_nudge": (
+                    None
+                    if next_nudge == ""
+                    else parse_when(next_nudge, self.timezone, self._now, _replay=bool(retry))
+                    if next_nudge is not None
+                    else prev.get("next_nudge")
+                ),
+                "nudge_count": prev.get("nudge_count", 0) + 1,
+            }
+            return {"waiting_detail": detail}
+
+        if note:
+            base = self._op_id(op)
+            current = self.engine.get(*self._ws, id)
+            changes = build(current, None)
+            return self._with_note(id, "update", changes, note, base, expected_version)
+        return self._act(
+            id, "update", build=build, op=op, expected_version=expected_version, review_token=review_token
+        )
+
     def resume(self, id, *, op=None, expected_version=None, review_token=None):
-        """Stop waiting and make the task actionable now, lifting a future start date."""
+        """Stop waiting or unpark a task and make it actionable now, lifting a future start date."""
 
         def build(current, retry):
             self._check_wait_state(current, retry)
             out = {"status": "open", "waiting_on": None}
+            if current.get("waiting_detail") is not None:
+                out["waiting_detail"] = None
             if retry:
                 if current["earliest_start"] and not retry["result"]["earliest_start"]:
                     out["earliest_start"] = None
@@ -1203,6 +1611,100 @@ class Tasks:
             return out
 
         return self._act(id, "update", op=op, build=build, expected_version=expected_version, review_token=review_token)
+
+    def _day_key(self, date=None):
+        parsed = parse_when(date or "today", self.timezone, self._now)
+        iso = parsed.get("date") or parsed["at"][:10]
+        return iso, f"day-{iso}"
+
+    def day_set(
+        self,
+        date=None,
+        *,
+        capacity=None,
+        tasks=None,
+        title=None,
+        description=None,
+        note=None,
+        op=None,
+    ):
+        """Create or update a day record (capacity, planned task IDs, and daily note)."""
+        iso, day_id = self._day_key(date)
+        existing = None
+        try:
+            existing = self.engine.get(*self._ws, day_id)
+        except Exception as exc:
+            if not self._missing(exc):
+                raise
+        if existing is None:
+            fields = {"day_date": iso}
+            if capacity is not None:
+                fields["capacity"] = capacity
+            if tasks is not None:
+                fields["planned_tasks"] = list(tasks)
+            if description is not None:
+                fields["description"] = description
+            return self.add(title or f"Day {iso}", kind="day", id=day_id, note=note, op=op, **fields)
+        changes = {}
+        if capacity is not None:
+            changes["capacity"] = capacity
+        if tasks is not None:
+            changes["planned_tasks"] = list(tasks)
+        if title is not None:
+            changes["title"] = title
+        if description is not None:
+            changes["description"] = description
+        if note and not changes:
+            return self.note(day_id, note, op=op)
+        if note:
+            base = self._op_id(op)
+            self.note(day_id, note, op=f"{base}:note")
+            return self.edit(day_id, op=f"{base}:edit", **changes)
+        if not changes:
+            return existing
+        return self.edit(day_id, op=op, **changes)
+
+    def day_show(self, date=None):
+        """Read one day's capacity, planned tasks, and computed planned/actual minutes."""
+        iso, day_id = self._day_key(date)
+        record = None
+        try:
+            record = self.engine.get(*self._ws, day_id)
+        except Exception as exc:
+            if not self._missing(exc):
+                raise
+        planned_ids = list(record["planned_task_ids"]) if record else []
+        planned_tasks = []
+        planned_minutes = 0
+        actual_minutes = 0
+        for tid in planned_ids:
+            try:
+                task = self.engine.get(*self._ws, tid)
+            except Exception as exc:
+                if not self._missing(exc):
+                    raise
+                continue
+            planned_minutes += task.get("estimate_minutes") or 0
+            actual_minutes += task.get("actual_duration_minutes") or 0
+            planned_tasks.append({
+                "id": task["id"],
+                "title": task["title"],
+                "status": task["status"],
+                "estimate_minutes": task.get("estimate_minutes"),
+                "actual_duration_minutes": task.get("actual_duration_minutes"),
+            })
+        capacity = record.get("capacity_minutes") if record else None
+        remaining = (capacity - planned_minutes) if capacity is not None else None
+        return {
+            "date": iso,
+            "id": day_id,
+            "record": record,
+            "capacity_minutes": capacity,
+            "planned_minutes": planned_minutes,
+            "actual_minutes": actual_minutes,
+            "remaining_capacity_minutes": remaining,
+            "tasks": planned_tasks,
+        }
 
     def defer(self, id, until, *, op=None):
         """Hide a task from ready work until a date. Its deadline does not move."""
@@ -1486,23 +1988,76 @@ class Tasks:
             op=op,
         )
 
-    def assess(self, id, state, *, evidence=None, op=None):
-        """Say how a condition stands, with the evidence for saying so."""
+    def assess(self, id, state, *, evidence=None, evidence_refs=None, op=None):
+        """Say how a condition stands, with the evidence and optional citable source refs."""
         retry = self._retry_context(op, "update", id)
         current = retry["before"] if retry else self.get(id)
         if current["kind"] != "condition":
             raise DomainError("invalid", "Only a condition can be assessed")
         base = self._op_id(op)
         evidence_op = self._part_id(base, "evidence")
+        update_fields = {"condition": state}
+        if evidence_refs is not None:
+            refs = [r.strip() for r in evidence_refs if isinstance(r, str) and r.strip()]
+            update_fields["metadata"] = {**current["metadata"], "daymark.evidence_refs": refs}
         if evidence:
             return self._paired_actions(
-                id, (base, "update", {"condition": state}),
+                id, (base, "update", update_fields),
                 (evidence_op, "note", {"text": evidence, "author": self.actor}),
                 retryable=op is not None,
             )
         if retry and self._retry_context(evidence_op, "note", id):
             raise DomainError("conflict", "Operation ID belongs to an assessment with evidence")
-        return self._act(id, "update", {"condition": state}, op=op)
+        return self._act(id, "update", update_fields, op=op)
+
+    def set_bottleneck(self, goal_id, condition_id, *, reason=None, op=None):
+        """Name the live bottleneck condition on a goal, checking that it belongs to that goal (S2)."""
+        goal = self.get(goal_id)
+        if goal["kind"] != "goal":
+            raise DomainError("invalid", "Bottleneck can only be set on a goal")
+        cond = self.get(condition_id)
+        if cond["kind"] != "condition" or cond.get("goal_id") != goal_id or cond["archived"] or cond["status"] == "cancelled":
+            raise DomainError("invalid", "Bottleneck must name a live condition of this goal")
+        payload = {"condition_id": condition_id, "reason": reason.strip() if isinstance(reason, str) and reason.strip() else None}
+        return self.edit(goal_id, metadata={**goal["metadata"], "daymark.bottleneck": payload}, op=op)
+
+    def daily_opening(self, date=None, *, for_actor=None, limit=8):
+        """System-generated daily opening ritual (S1)."""
+        from . import rituals
+
+        return rituals.daily_opening(self, date=date, for_actor=for_actor, limit=limit)
+
+    def daily_close(self, date=None, *, record_note=False, op=None):
+        """System-generated daily close ritual (S1)."""
+        from . import rituals
+
+        return rituals.daily_close(self, date=date, record_note=record_note, op=op)
+
+    def maintenance(self, *, stale_days=14):
+        """System-generated periodic maintenance ritual (S1)."""
+        from . import rituals
+
+        return rituals.maintenance(self, stale_days=stale_days)
+
+    def propose_suggestions(self, advice, *, op=None):
+        """Turn Advice.suggestions into proposed tasks with idempotent source references (S1)."""
+        suggestions = advice.suggestions if hasattr(advice, "suggestions") else advice.get("suggestions", [])
+        created = []
+        base = self._op_id(op) if op else None
+        for idx, item in enumerate(suggestions, start=1):
+            title = item.title if hasattr(item, "title") else item["title"]
+            strategy = item.strategy if hasattr(item, "strategy") else item.get("strategy", "strategy")
+            reason = item.reason if hasattr(item, "reason") else item.get("reason", "")
+            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or str(idx)
+            created.append(
+                self.propose(
+                    title,
+                    description=reason or None,
+                    source=f"daymark:suggestion:{strategy}:{slug}",
+                    op=f"{base}:{idx}" if base else None,
+                )
+            )
+        return created
 
     def explore(self, goal=None, *, scope=None):
         """Conditions behind a goal, which are next, and where nothing is moving."""

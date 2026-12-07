@@ -348,8 +348,16 @@ class Stage(Model):
 
     id: str = Field(min_length=1, max_length=64, pattern=SLUG)
     label: str = Field(min_length=1, max_length=200)
-    status: Literal["open", "waiting", "completed", "cancelled"]
+    status: Literal["open", "waiting", "parked", "completed", "cancelled"]
     color: Literal[COLORS] | None = None  # type: ignore[valid-type]
+
+
+class WaitingDetail(Model):
+    """Structured follow-through metadata for a waiting task (K4)."""
+
+    asked_on: Temporal | None = None
+    next_nudge: Temporal | None = None
+    nudge_count: int = Field(default=0, ge=0, le=1000)
 
 
 # Custom number values: integers are kept exact within this bound (the largest
@@ -441,6 +449,8 @@ class Entity(Model):
         "goal",
         "person",
         "principal",
+        "actor",
+        "day",
         "label",
         "context",
         "filter",
@@ -451,14 +461,20 @@ class Entity(Model):
     version: int = Field(default=1, ge=1)
     title: str = Field(default="", max_length=2000)
     # "proposed" is a suggestion awaiting a person's accept or dismiss; it is
-    # never ready work and never fires reminders.
-    status: Literal["proposed", "open", "waiting", "completed", "cancelled"] = "open"
+    # never ready work and never fires reminders. "parked" is intentionally shelved.
+    status: Literal["proposed", "open", "waiting", "parked", "completed", "cancelled"] = "open"
     archived: bool = False
     # 0 is unset; 1 is most important and 4 least (the iCalendar convention).
     priority: int = Field(default=0, ge=0, le=4)
     description: str = Field(default="", max_length=100000)
     assignee_id: str | None = None
+    # The actor doing the work when distinct from the accountable assignee. Tasks only.
+    delegate_id: str | None = None
     beneficiary_ids: list[str] = Field(default_factory=list, max_length=100)
+    # Actor directory fields (kind="actor" only): role, aliases and messaging principal.
+    actor_type: Literal["person", "agent", "service"] | None = None
+    aliases: list[str] = Field(default_factory=list, max_length=50)
+    messaging_principal: str | None = Field(default=None, min_length=1, max_length=200)
     parent_id: str | None = None
     project_id: str | None = None
     goal_id: str | None = None
@@ -469,7 +485,15 @@ class Entity(Model):
     notes: list[Note] = Field(default_factory=list, max_length=1000)
     # Who or what an open item is waiting on; free text, never a permission grant.
     waiting_on: str | None = Field(default=None, max_length=500)
+    # Structured waiting-for detail (asked_on, next_nudge, nudge_count). Tasks only.
+    waiting_detail: WaitingDetail | None = None
     estimate_minutes: int | None = Field(default=None, ge=1, le=525_600)
+    # Recorded actual effort beside estimate_minutes. Tasks only.
+    actual_duration_minutes: int | None = Field(default=None, ge=1, le=525_600)
+    # Day record fields (kind="day" only): civil date, daily capacity, and planned tasks.
+    day_date: Date | None = None
+    capacity_minutes: int | None = Field(default=None, ge=0, le=1440)
+    planned_task_ids: list[str] = Field(default_factory=list, max_length=200)
     # Whose move it is: the person does it, the person must answer or decide,
     # or an agent may carry it out. Unset means not yet decided; never inferred.
     next_move: Literal["person", "answer", "agent"] | None = None
@@ -604,8 +628,28 @@ class Entity(Model):
             or self.type
             or self.values
             or self.milestone_id
+            or self.delegate_id is not None
+            or self.actual_duration_minutes is not None
+            or self.waiting_detail is not None
         ):
-            raise ValueError("stage, rank, type, values and milestones belong to tasks")
+            raise ValueError(
+                "stage, rank, type, values, delegate_id, actual_duration_minutes, waiting_detail and milestones belong to tasks"
+            )
+        if (self.kind == "day") != (self.day_date is not None):
+            raise ValueError("a day record, and only a day record, has a day_date")
+        if self.kind != "day" and (self.capacity_minutes is not None or self.planned_task_ids):
+            raise ValueError("capacity_minutes and planned_task_ids belong to day records")
+        if (self.kind == "actor") != (self.actor_type is not None):
+            raise ValueError("an actor, and only an actor, has an actor_type")
+        if self.kind != "actor" and (self.aliases or self.messaging_principal is not None):
+            raise ValueError("aliases and messaging_principal belong to actors")
+        if self.aliases:
+            cleaned = [a.strip() for a in self.aliases]
+            if any(not a or len(a) > 100 for a in cleaned):
+                raise ValueError("each alias is 1 to 100 non-blank characters")
+            if len({a.casefold() for a in cleaned}) != len(cleaned):
+                raise ValueError("actor aliases must be unique")
+            self.aliases = cleaned
         if self.kind != "goal" and self.measure is not None:
             raise ValueError("a measure belongs to a goal")
         if (self.kind == "condition") != (self.condition is not None):
@@ -650,3 +694,55 @@ def normalize_now(now=None):
 
 def retry_delay(attempts: int):
     return timedelta(seconds=min(3600, 2 ** min(attempts, 12)))
+
+
+# K1: Explicit per-kind field ownership over the shared base, separating reminder
+# delivery state from ordinary task/project/actor/day shapes.
+ENTITY_BASE_FIELDS: frozenset[str] = frozenset({
+    "id", "workspace", "kind", "version", "title", "status", "archived",
+    "description", "scope", "source_refs", "metadata", "notes",
+    "created_at", "updated_at", "completed_at",
+})
+REMINDER_DELIVERY_FIELDS: frozenset[str] = frozenset({
+    "task_id", "scheduled_at", "channel", "recipient_id", "reminder_state",
+    "attempts", "retry_at", "lease_owner", "lease_token", "lease_until",
+    "delivery_key", "error",
+})
+KIND_FIELDS: dict[str, frozenset[str]] = {
+    "task": ENTITY_BASE_FIELDS | {
+        "priority", "assignee_id", "delegate_id", "beneficiary_ids", "parent_id",
+        "project_id", "goal_id", "label_ids", "context_ids", "depends_on",
+        "checklist", "waiting_on", "waiting_detail", "estimate_minutes",
+        "actual_duration_minutes", "next_move", "focus", "stage", "rank",
+        "milestone", "milestone_id", "type", "values", "advances",
+        "claimed_by", "claim_until", "deadline", "planned", "earliest_start",
+        "latest_target", "recurrence", "series_id", "occurrence_key",
+    },
+    "project": ENTITY_BASE_FIELDS | {
+        "priority", "assignee_id", "beneficiary_ids", "parent_id", "goal_id",
+        "label_ids", "context_ids", "stages", "types", "fields", "managed_by",
+        "deadline", "planned", "earliest_start", "latest_target",
+    },
+    "goal": ENTITY_BASE_FIELDS | {
+        "priority", "assignee_id", "beneficiary_ids", "parent_id", "label_ids",
+        "context_ids", "measure", "deadline", "planned", "earliest_start",
+        "latest_target",
+    },
+    "condition": ENTITY_BASE_FIELDS | {"goal_id", "depends_on", "condition"},
+    "actor": ENTITY_BASE_FIELDS | {"actor_type", "aliases", "messaging_principal"},
+    "day": ENTITY_BASE_FIELDS | {"day_date", "capacity_minutes", "planned_task_ids"},
+    "reminder": ENTITY_BASE_FIELDS | REMINDER_DELIVERY_FIELDS,
+    "filter": ENTITY_BASE_FIELDS | {"filter"},
+    "person": ENTITY_BASE_FIELDS,
+    "principal": ENTITY_BASE_FIELDS,
+    "label": ENTITY_BASE_FIELDS,
+    "context": ENTITY_BASE_FIELDS,
+    "memory": ENTITY_BASE_FIELDS,
+}
+
+
+def entity_shape(kind: str) -> frozenset[str]:
+    """Return the fields owned by one entity kind."""
+    if kind not in KIND_FIELDS:
+        raise DomainError("invalid", f"Unknown entity kind: {kind}")
+    return KIND_FIELDS[kind]

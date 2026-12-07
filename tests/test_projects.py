@@ -30,7 +30,10 @@ FIXTURE = Path(__file__).parent / "fixtures" / "daymark-0.3.0.sql"
 NEW_FIELDS = {
     "stages": [], "stage": None, "rank": None, "milestone": False, "managed_by": None,
     "milestone_id": None, "types": [], "fields": [], "type": None, "values": {}, "measure": None,
-    "condition": None, "advances": [],
+    "condition": None, "advances": [], "actor_type": None, "aliases": [],
+    "messaging_principal": None, "delegate_id": None, "waiting_detail": None,
+    "actual_duration_minutes": None, "day_date": None, "capacity_minutes": None,
+    "planned_task_ids": [],
 }  # fmt: skip
 
 

@@ -241,7 +241,10 @@ def test_release_0_3_0_cannot_read_an_upgraded_file(tmp_path):
     old_database(path).close()
     Store(path).close()
     added = {"stages", "stage", "rank", "milestone", "managed_by", "milestone_id", "types",
-             "fields", "type", "values", "measure", "condition", "advances"}  # fmt: skip
+             "fields", "type", "values", "measure", "condition", "advances",
+             "actor_type", "aliases", "messaging_principal", "delegate_id",
+             "waiting_detail", "actual_duration_minutes", "day_date",
+             "capacity_minutes", "planned_task_ids"}  # fmt: skip
     old_model = create_model(
         "Entity030",
         __config__=ConfigDict(extra="forbid"),

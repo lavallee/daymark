@@ -80,7 +80,9 @@ def test_policy_tracking_counts_v05_scheduler_upserts(tmp_path, capsys):
         assert main([*cli, "--versioned"]) == 0
         assert json.loads(capsys.readouterr().out) == {"deciders": ["owner-a"], "version": 1}
         with closing(Store(path)) as current:
-            assert current.stored_schema() == "6"
+            from daymark.store import SCHEMA
+
+            assert current.stored_schema() == SCHEMA
             assert current.policy_state("sample") == {"deciders": ["owner-a"], "version": 1}
             v05_write(legacy, "owner-b")
             v05_write(legacy, "owner-a")

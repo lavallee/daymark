@@ -22,6 +22,40 @@ def _age_days(stamp: str, now: datetime) -> int:
     return (now - datetime.fromisoformat(stamp)).days
 
 
+def _pressure(view: Snapshot, advice: Advice, params: dict) -> None:
+    """Order picks by explicit focus, deadline pressure, planned day, and priority (K2)."""
+    respect_focus = bool(params["respect_focus"])
+
+    def key(item):
+        focus = (0, item["focus"]) if respect_focus and item.get("focus") is not None else (1, 0)
+        due = item.get("deadline")
+        plan = item.get("planned")
+        due_off = day_offset(due, view.now) if due else None
+        plan_off = day_offset(plan, view.now) if plan else None
+        overdue = 0 if (due_off is not None and due_off < 0) else 1
+        due_today = 0 if (due_off is not None and due_off == 0) else 1
+        plan_today = 0 if (plan_off is not None and plan_off <= 0) else 1
+        prio = item.get("priority") or 9
+        due_rank = due_off if due_off is not None else 999_999
+        plan_rank = plan_off if plan_off is not None else 999_999
+        return (focus, overdue, due_today, plan_today, prio, due_rank, plan_rank, item["id"])
+
+    advice.picks = sorted(advice.picks, key=key)
+
+
+register(
+    Strategy(
+        name="pressure",
+        reads=(),
+        kind="rank",
+        summary="Order ready tasks by focus, overdue/today deadlines, planned day, and priority.",
+        evidence="convention",
+        apply=_pressure,
+        params={"respect_focus": Param(True, "Keep hand-ordered focus items ahead of time pressure")},
+    )
+)
+
+
 def _shortlist(view: Snapshot, advice: Advice, params: dict) -> None:
     size = params["size"]
     if len(advice.picks) > size:

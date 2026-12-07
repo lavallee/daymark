@@ -54,7 +54,7 @@ SIMPLE = {
     "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim", "take", "release", "note", "wait",
     "ask", "answer", "watch", "followup", "inbox", "digest", "seen",
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
-    "focus", "unfocus", "project", "projects", "plan", "move", "changes", "goal", "goals",
+    "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "ritual", "plan", "move", "changes", "goal", "goals",
     "tree", "advise", "profile", "strategies", "condition", "assess", "explore",
 }  # fmt: skip
 
@@ -136,7 +136,10 @@ def _field_options(item: argparse.ArgumentParser, *, editing: bool) -> None:
     item.add_argument("--project", metavar="ID")
     item.add_argument("--goal", metavar="ID")
     item.add_argument(
-        "--assignee", metavar="WHO", help="A person's ID or exact name (an unknown name is refused)"
+        "--assignee", metavar="WHO", help="Accountable actor or person ID/name (unknown refused)"
+    )
+    item.add_argument(
+        "--delegate", metavar="WHO", help='Actor doing the work, distinct from assignee ("" clears)'
     )
     item.add_argument("--label", action="append", dest="labels", metavar="ID")
     item.add_argument("--context", action="append", dest="contexts", metavar="ID")
@@ -147,6 +150,7 @@ def _field_options(item: argparse.ArgumentParser, *, editing: bool) -> None:
         "--advances", action="append", metavar="ID", help="A condition this moves (repeatable)"
     )
     item.add_argument("--minutes", type=int, help="Estimated effort")
+    item.add_argument("--actual-minutes", type=int, help="Recorded actual effort in minutes")
     item.add_argument("--stage", metavar="S", help="Stage on the project's board; sets the status")
     item.add_argument(
         "--is-milestone",
@@ -291,6 +295,25 @@ def _simple_commands(sub) -> None:
             item.add_argument("--if-review", metavar="TOKEN", help="Match the exact reviewed entity revision")
         if name in {"done", "release"}:
             item.add_argument("--note", help="Closing note" if name == "done" else "Handoff note")
+        if name == "done":
+            item.add_argument("--actual-minutes", type=int, help="Recorded actual effort in minutes")
+    park = add("park", "Shelve an open or waiting task without cancelling it", writes=True)
+    park.add_argument("id")
+    park.add_argument("--note", help="Reason for parking")
+    park.add_argument("--if-version", type=int, metavar="N")
+    park.add_argument("--if-review", metavar="TOKEN")
+    nudge = add("nudge", "Record a follow-up nudge on a waiting task", writes=True)
+    nudge.add_argument("id")
+    nudge.add_argument("--next", dest="next_nudge", metavar="D", help='Next nudge date ("" clears)')
+    nudge.add_argument("--note", help="Nudge note")
+    nudge.add_argument("--if-version", type=int, metavar="N")
+    nudge.add_argument("--if-review", metavar="TOKEN")
+    day_cmd = add("day", "Show or update a day record (capacity, planned tasks, daily note)", writes=True)
+    day_cmd.add_argument("date", nargs="?", help="Date (default: today)")
+    day_cmd.add_argument("--capacity", type=int, help="Available minutes for the day")
+    day_cmd.add_argument("--task", action="append", dest="planned_tasks", metavar="ID", help="Planned task ID (repeatable)")
+    day_cmd.add_argument("--title", help="Day headline")
+    day_cmd.add_argument("--note", help="Daily note entry")
     claim = add("claim", "Take a task so others leave it alone", writes=True)
     claim.add_argument("id")
     claim.add_argument("--minutes", type=int, default=60, help="Claim length (default 60)")
@@ -308,12 +331,49 @@ def _simple_commands(sub) -> None:
     ask.add_argument("--to", required=True, metavar="WHO", help="Who should answer")
     ask.add_argument("--option", action="append", default=[], metavar="TEXT", help="A choice to offer (repeat, up to 6)")
     ask.add_argument("--recommend", type=int, metavar="N", help="Number of the option you recommend")
+    ask.add_argument(
+        "--kind", dest="response_kind",
+        choices=["decide", "approve", "do", "credential", "review", "set", "session", "fyi"],
+        help="Declared response kind for this ask",
+    )
+    ask.add_argument("--intent", help="Why this ask matters")
+    ask.add_argument("--end-state", help="What done looks like")
+    ask.add_argument("--grant-scope", help="Standing grant scope that can auto-approve this ask")
     answer = add("answer", "Answer the open question on a task", writes=True)
     answer.add_argument("id")
     answer.add_argument("text", nargs="?")
     answer.add_argument("--if-question", metavar="KEY", help="Match the exact question from the inbox")
     answer.add_argument("--choice", type=int, metavar="N", help="Number of the chosen option")
     answer.add_argument("--heard-from", metavar="WHO", help="Relay an answer this person gave somewhere else")
+    answer.add_argument("--make-standing", action="store_true", help="Also create a standing grant from this answer")
+    answer.add_argument("--grant-scope", help="Scope for the standing grant (defaults to the ask's grant_scope)")
+    grant_cmd = sub.add_parser("grant", help="Create, list, or revoke standing grants")
+    grant_actions = grant_cmd.add_subparsers(dest="action", required=True)
+    grant_add = grant_actions.add_parser("add", help="Create a standing grant", parents=[common, write])
+    grant_add.add_argument("--scope", required=True, help="Action or decision scope covered")
+    grant_add.add_argument("--for", dest="grantee", default="*", help="Actor granted authority (default: *)")
+    grant_add.add_argument("--kind", dest="response_kind", choices=["decide", "approve", "do", "credential", "review", "set", "session", "fyi"])
+    grant_add.add_argument("--rationale", help="Why this standing grant exists")
+    grant_add.add_argument("--expires", dest="expires_at", metavar="D", help="Optional expiry date")
+    grant_add.add_argument("--id", help="Optional grant ID")
+    grant_list = grant_actions.add_parser("list", help="List standing grants", parents=[common])
+    grant_list.add_argument("--all", dest="include_revoked", action="store_true", help="Include revoked and expired grants")
+    grant_revoke = grant_actions.add_parser("revoke", help="Revoke a standing grant", parents=[common, write])
+    grant_revoke.add_argument("grant_id")
+    ritual_cmd = sub.add_parser("ritual", help="System-generated daily opening, daily close, and maintenance rituals")
+    ritual_actions = ritual_cmd.add_subparsers(dest="action", required=True)
+    r_open = ritual_actions.add_parser("opening", help="Today's actions, capacity, decisions, and due nudges", parents=[common])
+    r_open.add_argument("date", nargs="?", help="Date (default: today)")
+    r_open.add_argument("--for", dest="for_", metavar="ACTOR", help="Actor whose inbox decisions to include")
+    r_open.add_argument("--limit", type=int, default=8)
+    r_close = ritual_actions.add_parser("close", help="Summarize completed work and remaining items", parents=[common, write])
+    r_close.add_argument("date", nargs="?", help="Date (default: today)")
+    r_close.add_argument("--record", action="store_true", help="Append the receipt to the day record")
+    r_maint = ritual_actions.add_parser("maintenance", help="Stale commitments, due nudges, and stuck projects", parents=[common])
+    r_maint.add_argument("--stale-days", type=int, default=14)
+    prep = add("prepare", "Generate backward-dated preparation proposals from a dated anchor", writes=True)
+    prep.add_argument("anchor_id")
+    prep.add_argument("--step", action="append", required=True, metavar="TITLE:Nd", help='e.g. "Book van:21d" (repeatable)')
     followup = add("followup", "Leave a task for an agent to find after an interval", writes=True)
     followup.add_argument("id")
     followup.add_argument("text")
@@ -323,6 +383,8 @@ def _simple_commands(sub) -> None:
     inbox.add_argument("--for", dest="for_", metavar="WHO", help="Actor name or person ID (default: --as)")
     inbox.add_argument("--after", type=_activity_cursor, metavar="CURSOR", help="Also read mentions after this cursor")
     inbox.add_argument("--count", action="store_true", help="Print counts and the cursor only, for a hook or a scheduler")
+    inbox.add_argument("--all-workspaces", action="store_true", help="Aggregate across all workspaces with reasons")
+    inbox.add_argument("--push-mode", choices=["velocity", "selective"], default="velocity", help="Delivery classification")
     digest = add("digest", "What needs a person and what changed since they last looked")
     digest.add_argument("--for", dest="for_", metavar="PERSON", help="The person (default: --as)")
     seen = add("seen", "Mark a person's digest read up to a cursor", writes=True)
@@ -340,6 +402,8 @@ def _simple_commands(sub) -> None:
     wait.add_argument("--if-version", type=int, metavar="N", help="Require the reviewed task version")
     wait.add_argument("--if-review", metavar="TOKEN", help="Match the exact reviewed task revision")
     wait.add_argument("--until", metavar="D", help="Also hide it until this date")
+    wait.add_argument("--asked-on", metavar="D", help="When the request was made")
+    wait.add_argument("--next-nudge", metavar="D", help="When to follow up next")
     defer = add("defer", "Hide a task until a date; the deadline stays", writes=True)
     defer.add_argument("id")
     defer.add_argument("until", metavar="D")
@@ -425,6 +489,23 @@ def _simple_commands(sub) -> None:
     configure.add_argument("--apply", metavar="FILE", help="JSON with stages, types, fields")
     configure.add_argument("--preset", metavar="NAME", help="Apply a preset's configuration")
     action("presets", "Starting configurations and what each sets", writes=False)
+
+    actor_cmd = sub.add_parser("actor", help="Register and list actors (people, agents, services)")
+    actor_actions = actor_cmd.add_subparsers(dest="action", required=True)
+    actor_add = actor_actions.add_parser(
+        "add", help="Register an actor in the workspace directory", parents=[common, write]
+    )
+    actor_add.add_argument("name", help="Display name")
+    actor_add.add_argument("--type", choices=["person", "agent", "service"], default="person")
+    actor_add.add_argument("--id", help="Choose the ID instead of a generated short one")
+    actor_add.add_argument("--alias", action="append", dest="aliases", metavar="NAME", help="Alias (repeatable)")
+    actor_add.add_argument("--principal", metavar="NAME", help="Messaging principal name")
+    actor_add.add_argument("--description", help="Optional note about this actor")
+    actor_list = actor_actions.add_parser(
+        "list", help="List registered actors", parents=[common]
+    )
+    actor_list.add_argument("--type", choices=["person", "agent", "service"])
+    actor_list.add_argument("--archived", action="store_true", help="Include archived actors")
     projects = add("projects", "Projects with their roll-ups and health")
     _scope_filter(projects, "Projects belonging to this scope, including all their members in counts")
     plan = add("plan", "One project: by stage, in its order, with roll-ups and health")
@@ -723,6 +804,10 @@ def _simple_write(args):
         return bool(args.set or args.drop) or any(value is not None for value in operations)
     if args.command == "project" and args.action == "config":
         return bool(args.apply or args.preset)
+    if args.command == "day":
+        return any(x is not None for x in (args.capacity, args.planned_tasks, args.title, args.note))
+    if args.command == "ritual":
+        return args.action == "close" and bool(args.record)
     return hasattr(args, "op")
 
 
@@ -837,8 +922,8 @@ def _simple(args, engine) -> int:
         out(render.detail_data(ctx), render.show_text(ctx, now, workspace=tasks.workspace))
     elif name in {"add", "propose", "edit"}:
         names = ("due", "plan", "start", "target", "priority", "description", "after", "parent",
-                 "project", "goal", "assignee", "labels", "contexts", "waiting_on", "move",
-                 "minutes", "scope", "stage", "milestone", "is_milestone", "type",
+                 "project", "goal", "assignee", "delegate", "labels", "contexts", "waiting_on", "move",
+                 "minutes", "actual_minutes", "scope", "stage", "milestone", "is_milestone", "type",
                  "advances")  # fmt: skip
         fields = {key: getattr(args, key) for key in names if getattr(args, key) is not None}
         if args.values:
@@ -870,11 +955,24 @@ def _simple(args, engine) -> int:
             )
         entity(item)
     elif name in {"done", "release"}:
-        item = getattr(tasks, name)(args.id, note=args.note, op=op, expected_version=args.if_version)
+        extra = {"actual_minutes": args.actual_minutes} if name == "done" and args.actual_minutes is not None else {}
+        item = getattr(tasks, name)(args.id, note=args.note, op=op, expected_version=args.if_version, **extra)
         entity(item)
         if name == "done" and not as_json and item.get("advances"):
             # Finishing work never changes a condition; say who has to look.
             print("Reassess what this advanced: daymark assess " + "|".join(item["advances"]) + " STATE --evidence TEXT")
+    elif name == "park":
+        entity(tasks.park(args.id, note=args.note, op=op, expected_version=args.if_version, review_token=args.if_review))
+    elif name == "nudge":
+        entity(tasks.nudge(args.id, next_nudge=args.next_nudge, note=args.note, op=op,
+                           expected_version=args.if_version, review_token=args.if_review))
+    elif name == "day":
+        if any(x is not None for x in (args.capacity, args.planned_tasks, args.title, args.note)):
+            entity(tasks.day_set(args.date, capacity=args.capacity, tasks=args.planned_tasks,
+                                 title=args.title, note=args.note, op=op))
+        else:
+            view = tasks.day_show(args.date)
+            out(view, render.day_text(view))
     elif name in {"accept", "dismiss", "forget", "undo", "unarchive", "resume"}:
         entity(getattr(tasks, name)(args.id, expected_version=args.if_version, review_token=args.if_review, op=op))
     elif name in {"skip", "cancel", "reopen", "archive", "unfocus"}:
@@ -904,18 +1002,48 @@ def _simple(args, engine) -> int:
     elif name == "note":
         entity(tasks.note(args.id, args.text, op=op))
     elif name == "ask":
-        entity(tasks.ask(args.id, args.question, to=args.to, options=args.option, recommend=args.recommend, op=op))
+        entity(tasks.ask(args.id, args.question, to=args.to, options=args.option,
+                         recommend=args.recommend, kind=args.response_kind, intent=args.intent,
+                         end_state=args.end_state, grant_scope=args.grant_scope, op=op))
     elif name == "answer":
-        entity(tasks.answer(args.id, args.text, choice=args.choice, heard_from=args.heard_from, question_key=args.if_question, op=op))
+        entity(tasks.answer(args.id, args.text, choice=args.choice, heard_from=args.heard_from,
+                            question_key=args.if_question, make_standing=args.make_standing,
+                            grant_scope=args.grant_scope, op=op))
+    elif name == "grant":
+        if args.action == "add":
+            g = tasks.grant_add(args.scope, grantee=args.grantee, kind=args.response_kind,
+                                rationale=args.rationale, expires_at=args.expires_at, id=args.id)
+            out(g, render.grants_text([g]))
+        elif args.action == "revoke":
+            g = tasks.grant_revoke(args.grant_id)
+            out(g, render.grants_text([g]))
+        else:
+            gs = tasks.grants(include_revoked=args.include_revoked)
+            out(gs, render.grants_text(gs))
+    elif name == "prepare":
+        items = tasks.prepare(args.anchor_id, args.step, op=op)
+        out([render.compact(x) for x in items], render.listing(items, now, "No proposals created."))
+    elif name == "ritual":
+        if args.action == "opening":
+            view = tasks.daily_opening(args.date, for_actor=args.for_, limit=args.limit)
+        elif args.action == "close":
+            view = tasks.daily_close(args.date, record_note=args.record, op=op)
+        else:
+            view = tasks.maintenance(stale_days=args.stale_days)
+        out(view, render.ritual_text(view))
     elif name == "followup":
         entity(tasks.followup(args.id, args.text, after=args.after, for_=args.for_, op=op))
     elif name == "inbox":
-        view = tasks.inbox(args.for_, after=args.after)
-        if args.count:
-            counts = {k: len(view[k]) for k in coordination.INBOX_SECTIONS}
-            _print({"for": view["for"], **counts, "waking": view["waking"], "cursor": view["cursor"], "more": view["more"]})
+        if args.all_workspaces:
+            view = tasks.unified_inbox(args.for_, push_mode=args.push_mode)
+            out(view, render.unified_inbox_text(view))
         else:
-            out(view, render.inbox_text(view))
+            view = tasks.inbox(args.for_, after=args.after)
+            if args.count:
+                counts = {k: len(view[k]) for k in coordination.INBOX_SECTIONS}
+                _print({"for": view["for"], **counts, "waking": view["waking"], "cursor": view["cursor"], "more": view["more"]})
+            else:
+                out(view, render.inbox_text(view))
     elif name == "digest":
         view = tasks.digest(args.for_)
         out(view, render.digest_text(view))
@@ -934,7 +1062,8 @@ def _simple(args, engine) -> int:
         if result["status"] == "timeout":
             return 8
     elif name == "wait":
-        entity(tasks.wait(args.id, args.on, until=args.until, op=op,
+        entity(tasks.wait(args.id, args.on, until=args.until, asked_on=args.asked_on,
+                          next_nudge=args.next_nudge, op=op,
                           expected_version=args.if_version, review_token=args.if_review))
     elif name == "defer":
         entity(tasks.defer(args.id, args.until, op=op))
@@ -962,6 +1091,15 @@ def _simple(args, engine) -> int:
         entity(tasks.remember(args.text, scope=args.scope, source=args.source, op=op))
     elif name == "project":
         _project(args, tasks, out, entity, op)
+    elif name == "actor":
+        if args.action == "add":
+            entity(tasks.actor_add(
+                args.name, type=args.type, id=args.id, aliases=args.aliases,
+                principal=args.principal, description=args.description, op=op,
+            ))
+        else:
+            items = tasks.actors(type=args.type, archived=args.archived)
+            out([render.compact(x) for x in items], render.actors_text(items))
     elif name == "goal":
         if args.action == "show":
             view = tasks.goal_plan(args.goal)

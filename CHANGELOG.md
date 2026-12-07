@@ -2,6 +2,32 @@
 
 Changes are recorded here using semantic versions. Until 1.0, review release notes carefully before upgrading an embedded application or stored database.
 
+## [Unreleased]
+
+- Add S1–S2 rituals (`daymark ritual opening|close|maintenance`),
+  `propose_suggestions`, goal bottlenecks (`set_bottleneck`), and citable
+  `evidence_refs` on condition assessments.
+- Add cross-workspace unified inbox (`daymark inbox --all-workspaces`) with
+  explicit reasons and velocity/selective push classification.
+- Add typed asks (`--kind`, `--intent`, `--end-state`, `--grant-scope`),
+  visible/revocable standing grants (`daymark grant add|list|revoke` and
+  `answer --make-standing`, creatable by both people and agents), `propose_only`
+  actor policy, and K5 backward lead-time preparation proposals (`daymark prepare`).
+- Pay down K1–K3 kernel debt: declarative per-kind field shapes (`KIND_FIELDS`
+  and `REMINDER_DELIVERY_FIELDS`), built-in `pressure` rank strategy, and
+  workspace-level typed fields (`workspace_fields` / `set_workspace_fields`) for
+  plugins and cross-project methods.
+- Add K4 core work fields: `actual_duration_minutes` (`done --actual-minutes`),
+  `parked` status (`daymark park` / `resume`), structured `waiting_detail`
+  (`wait --asked-on --next-nudge` and `daymark nudge`), and `kind: day` records
+  (`daymark day` with capacity, planned tasks, and computed remaining capacity).
+- Add a first-class workspace actor directory (`kind: actor` with `actor_type`,
+  `aliases`, and `messaging_principal`) and `daymark actor add` / `list`.
+- Separate accountable (`assignee_id`), doer (`delegate_id` / `--delegate`),
+  and derived `whose_move` (`views.whose_move`, reported by `show`), with
+  alias-aware resolution across `ask`, `inbox`, and `digest`. Schema upgrades
+  in place from 6 to 7.
+
 ## [0.8.3] - 2026-12-06
 
 - Show ready person-move tasks for their assignee or project lead in the inbox

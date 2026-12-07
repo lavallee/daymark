@@ -208,11 +208,16 @@ daymark propose "Check the smoke alarms" --plan +2w --source mail:message:42
 | `focus ID [--rank N]` / `unfocus ID` | Put a task on, or take it off, the person's own short list. Focus is their ordering, set at their request. It is not a date or a priority, and finishing a task clears it. |
 | `claim ID [--minutes N]` / `release ID [--note TEXT]` | Take or give back a task. A claim lapses on its own (default 60 minutes), so a crashed session cannot hold work forever. |
 | `note ID "text"` | Append a progress note with your actor name and the time. Notes cannot be rewritten. |
-| `done ID [--note T]` | Complete. A repeating task creates its next round when the rule supplies one. Its event in `activity` gives the actual ID, including when a usual round name was already in use. |
+| `done ID [--note T] [--actual-minutes N]` | Complete, optionally recording actual duration beside the estimate. A repeating task creates its next round when the rule supplies one. Its event in `activity` gives the actual ID, including when a usual round name was already in use. |
+| `park ID [--note T]` / `nudge ID [--next D] [--note T]` | Shelve an open or waiting task (`status=parked`; restore with `resume`), or record a follow-up nudge (`nudge_count`, `next_nudge`) on a waiting task. |
+| `day [DATE] [--capacity MIN] [--task ID ...]` | Show or update a day record (`day-YYYY-MM-DD`) holding daily capacity, planned tasks, computed planned/actual minutes, and daily notes. |
+| `grant add --scope S [--for WHO] [--kind K]` / `grant list` / `grant revoke ID` | Create, inspect, or revoke visible standing grants (creatable by people or agents). Matching `ask --grant-scope S` calls auto-approve with an audit note instead of blocking. |
+| `prepare ANCHOR_ID --step "Title:Nd" ...` | Generate backward-dated preparation tasks as `proposed` items anchored to a dated task or milestone. |
 | `skip ID` | Pass over one visible open or waiting round of a recurring task. Use `cancel ID` to retire a one-off task. |
 | `wait ID --on WHO [--until D]` / `resume ID` | Park on a person or event. `resume` makes the task actionable now, lifting a start date that is still ahead. |
 | `defer ID D` | Hide until a date. The deadline does not move. |
-| `edit ID [--title T] [--due D] ...` | Change fields. `--due ""` clears a date. |
+| `edit ID [--title T] [--due D] [--assignee WHO] [--delegate WHO] ...` | Change fields. `--due ""` clears a date. `--assignee` names the accountable actor/person; `--delegate` names the actor doing the work. |
+| `actor add "Name" [--type person\|agent\|service] [--alias A] [--principal P]` / `actor list` | Register or list workspace actors. Assignments, `ask --to`, `inbox`, and `digest` resolve registered aliases and messaging principals to the canonical actor ID. |
 | `block ID --on OTHER` / `unblock ID --on OTHER` | Add or remove a dependency. A loop of explicit dependency links is refused. |
 | `accept ID` / `dismiss ID` | Decide a proposal. This is the person's decision. |
 | `remind ID "tomorrow 08:00" --to PERSON` | Schedule a timed reminder for an existing person or principal. Check its recipient, channel and pending state. The default worker records locally. |

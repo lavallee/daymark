@@ -459,7 +459,20 @@ def test_a_0_4_0_database_upgrades_in_place(tmp_path):
     store = Store(str(path))
     for id, old in before.items():
         new = store.get(old["workspace"], id)
-        assert new == {**old, "condition": None, "advances": []}
+        assert new == {
+            **old,
+            "condition": None,
+            "advances": [],
+            "actor_type": None,
+            "aliases": [],
+            "messaging_principal": None,
+            "delegate_id": None,
+            "waiting_detail": None,
+            "actual_duration_minutes": None,
+            "day_date": None,
+            "capacity_minutes": None,
+            "planned_task_ids": [],
+        }
     check = sqlite3.connect(path)
     assert check.execute("SELECT count(*) FROM daymark_events").fetchone()[0] == events
     assert check.execute("SELECT value FROM daymark_scheduler WHERE key='schema'").fetchone() == (

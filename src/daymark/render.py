@@ -811,9 +811,37 @@ def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
     if item["recurrence"]:
         rule = item["recurrence"]
         out.append(f"repeats: {rule['rule']} ({rule['mode']}, {rule['timezone']})")
-    for key in ("project_id", "parent_id", "goal_id", "assignee_id"):
-        if item[key]:
+    for key in ("project_id", "parent_id", "goal_id", "assignee_id", "delegate_id"):
+        if item.get(key):
             out.append(f"{key.removesuffix('_id')}: {item[key]}")
+    if item["kind"] == "actor":
+        if item.get("actor_type"):
+            out.append(f"actor_type: {item['actor_type']}")
+        if item.get("aliases"):
+            out.append("aliases: " + ", ".join(item["aliases"]))
+        if item.get("messaging_principal"):
+            out.append(f"principal: {item['messaging_principal']}")
+    if item.get("actual_duration_minutes") is not None:
+        out.append(f"actual duration: {item['actual_duration_minutes']} min")
+    if item.get("waiting_detail"):
+        wd = item["waiting_detail"]
+        parts = [f"nudges {wd.get('nudge_count', 0)}"]
+        if wd.get("asked_on"):
+            parts.append("asked " + when(wd["asked_on"]))
+        if wd.get("next_nudge"):
+            parts.append("next nudge " + when(wd["next_nudge"]))
+        out.append("waiting detail: " + ", ".join(parts))
+    if item["kind"] == "day":
+        if item.get("day_date"):
+            out.append(f"day: {item['day_date']}")
+        if item.get("capacity_minutes") is not None:
+            out.append(f"capacity: {item['capacity_minutes']} min")
+        if item.get("planned_task_ids"):
+            out.append("planned tasks: " + ", ".join(item["planned_task_ids"]))
+    if ctx.get("whose_move"):
+        wm = ctx["whose_move"]
+        who = wm["actor"] or "unassigned"
+        out.append(f"whose move: {who} ({wm['role']}, {wm['reason']})")
     for key, label in (("label_ids", "labels"), ("context_ids", "contexts")):
         if item.get(key):
             out.append(_single_line(label + ": " + ", ".join(item[key])))
@@ -846,6 +874,106 @@ def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
 
 def _plural(count: int, word: str) -> str:
     return f"{count} {word}" + ("" if count == 1 else "s")
+
+
+def actors_text(items) -> str:
+    if not items:
+        return "No actors."
+    lines = []
+    for item in items:
+        bits = [item.get("actor_type") or "actor"]
+        if item.get("aliases"):
+            bits.append("aliases: " + ", ".join(item["aliases"]))
+        if item.get("messaging_principal"):
+            bits.append("principal: " + item["messaging_principal"])
+        lines.append(f"{item['id']}  {item['title']}  [{'; '.join(bits)}]")
+    return "\n".join(lines)
+
+
+def unified_inbox_text(view) -> str:
+    if not view["items"]:
+        return f"Inbox for {view['for']} (0 items across {len(view['workspaces'])} workspaces)."
+    lines = [
+        (
+            f"Inbox for {view['for']} ({len(view['items'])} items, "
+            f"push={view['push_count']}, digest={view['digest_count']}, mode={view['push_mode']}):"
+        )
+    ]
+    for item in view["items"]:
+        label = item.get("question") or item.get("title") or item["id"]
+        lines.append(
+            f"  [{item['workspace']}] {item['id']}  ({item['reason']}, {item['delivery']})  {label}"
+        )
+    return "\n".join(lines)
+
+
+def ritual_text(view) -> str:
+    kind = view["ritual"]
+    if kind == "opening":
+        lines = [f"Daily opening — {view['date']}"]
+        lines.append(day_text(view["day"]))
+        lines.append(f"Today actions ({len(view['today_actions'])}):")
+        for item in view["today_actions"]:
+            lines.append(f"  {item['id']}  {item['title']}")
+        if view["decisions"]:
+            lines.append(f"Decisions ({len(view['decisions'])}):")
+            for q in view["decisions"]:
+                lines.append(f"  {q['id']}  {q['question']}")
+        if view["due_nudges"]:
+            lines.append(f"Due nudges ({len(view['due_nudges'])}):")
+            for n in view["due_nudges"]:
+                lines.append(f"  {n['id']}  {n['title']} (waiting on {n['waiting_on']})")
+        return "\n".join(lines)
+    if kind == "close":
+        lines = [view["receipt"]]
+        for item in view["completed"]:
+            dur = f" ({item['actual_duration_minutes']}m)" if item.get("actual_duration_minutes") else ""
+            lines.append(f"  done  {item['id']}  {item['title']}{dur}")
+        return "\n".join(lines)
+    lines = [
+        (
+            f"Maintenance (stale >= {view['stale_days']}d): "
+            f"{len(view['stale'])} stale, {len(view['due_nudges'])} due nudges, "
+            f"{len(view['projects_without_next_action'])} projects without next action, "
+            f"{len(view['to_reassess'])} conditions to reassess"
+        )
+    ]
+    for item in view["stale"]:
+        lines.append(f"  stale {item['age_days']}d  {item['id']}  {item['title']}")
+    for proj in view["projects_without_next_action"]:
+        lines.append(f"  no next action  {proj['id']}  {proj['title']}")
+    return "\n".join(lines)
+
+
+def grants_text(items) -> str:
+    if not items:
+        return "No standing grants."
+    lines = []
+    for g in items:
+        state = "active" if g.get("active") and not g.get("expired") else ("expired" if g.get("expired") else "revoked")
+        kind = f" kind={g['response_kind']}" if g.get("response_kind") else ""
+        lines.append(
+            f"{g['id']}  {g['scope']}  for={g['grantee']}{kind}  by={g['granted_by']}  [{state}]"
+        )
+    return "\n".join(lines)
+
+
+def day_text(view) -> str:
+    head = [f"Day {view['date']}"]
+    if view["capacity_minutes"] is not None:
+        head.append(f"capacity {view['capacity_minutes']}m")
+    head.append(f"planned {view['planned_minutes']}m")
+    if view["actual_minutes"]:
+        head.append(f"actual {view['actual_minutes']}m")
+    if view["remaining_capacity_minutes"] is not None:
+        head.append(f"remaining {view['remaining_capacity_minutes']}m")
+    lines = ["  ".join(head)]
+    for task in view["tasks"]:
+        est = f" ({task['estimate_minutes']}m)" if task.get("estimate_minutes") else ""
+        lines.append(f"  {task['id']}  {task['title']}  [{task['status']}]{est}")
+    if not view["tasks"]:
+        lines.append("  No planned tasks.")
+    return "\n".join(lines)
 
 
 def _rollup_text(rollup: dict, health: dict | None = None) -> str:
@@ -1159,8 +1287,10 @@ Commands (add --json to any for structured output)
   Use an exact source in place of ID when given one. Refresh before a decision.
   daymark activity [--after CURSOR]  recent changes, or changes after a saved checkpoint
   daymark add "Title" [--due D] [--plan D] [--start D] [--every R] [-p 1-4]
-              [--after ID] [--parent ID] [--project ID] [--waiting-on WHO]
-              [--move person|answer|agent] [--minutes N] [--scope NAME] [--note TEXT]
+              [--after ID] [--parent ID] [--project ID] [--assignee WHO] [--delegate WHO]
+              [--waiting-on WHO] [--move person|answer|agent] [--minutes N] [--scope NAME] [--note TEXT]
+  daymark actor add "Name" [--type person|agent|service] [--alias A] [--principal P] / actor list
+  daymark park ID [--note TEXT] / nudge ID [--next D] / day [DATE] [--capacity N] [--task ID]
   daymark propose "Title" [...]     suggest; a person runs accept/dismiss ID [--if-review TOKEN]
   daymark policy --versioned       review local proposal deciders and their version
     policy --deciders NAME,NAME --if-version N --operation-id ID replaces the list.
@@ -1180,7 +1310,9 @@ Commands (add --json to any for structured output)
   daymark --as WORKER take [--project ID] [--scope NAME] [--context ID]   claim a delegated ready task
   daymark claim ID / release ID [--note TEXT] [--if-version N]   take work or hand it back
   daymark note ID "text"            progress or context for the next session
-  daymark ask ID "question" --to WHO [--option TEXT ...] [--recommend N]
+  daymark ask ID "question" --to WHO [--kind decide|approve|do|credential|review|set|session|fyi] [--grant-scope S]
+  daymark grant add --scope S [--for WHO] / grant list / grant revoke ID
+  daymark prepare ANCHOR_ID --step "Title:Nd"   backward-dated preparation proposals
                                     hand a decision to someone; it joins their `ready --move answer`
   daymark answer ID ["text"] [--choice N] [--heard-from WHO] [--if-question KEY]
                                     answer it; the task returns to whoever moves next.

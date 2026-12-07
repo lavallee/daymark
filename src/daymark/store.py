@@ -67,10 +67,10 @@ def validate_snapshot_envelope(snapshot, workspace=None):
 
 # These are workspace-local entity references, not arbitrary metadata links.
 # Bumped whenever stored entities or derived tables need an in-place upgrade.
-SCHEMA = "6"
+SCHEMA = "7"
 _OPEN_TIMEOUT = 30
 # The first release that writes this schema. A file at this schema needs it or newer.
-RELEASE = "0.5.0"
+RELEASE = "0.9.0"
 STALE = (
     f"This database needs an upgrade to schema {SCHEMA}: open it once with daymark-core "
     f"{RELEASE} or newer (for example, `daymark --db FILE init`), and commit the upgrade if you own "
@@ -90,8 +90,9 @@ REVISION_TRIGGERS = (
 )
 
 REFS = {
-    "assignee_id": {"person", "principal"},
-    "beneficiary_ids": {"person", "principal"},
+    "assignee_id": {"person", "principal", "actor"},
+    "delegate_id": {"person", "principal", "actor"},
+    "beneficiary_ids": {"person", "principal", "actor"},
     "parent_id": {"task", "project", "goal"},
     "project_id": {"project"},
     "goal_id": {"goal"},
@@ -102,7 +103,8 @@ REFS = {
     "advances": {"condition"},
     "milestone_id": {"task"},
     "task_id": {"task"},
-    "recipient_id": {"person", "principal"},
+    "planned_task_ids": {"task"},
+    "recipient_id": {"person", "principal", "actor"},
 }
 
 
@@ -712,26 +714,28 @@ class Store:
     # -- attention: who is asked, and what a reader has seen
 
     def addressed(self, workspace, name):
-        """Open tasks whose question or follow-up names ``name`` exactly.
+        """Open tasks whose question or follow-up names ``name`` (or any of a set of aliases).
 
         A question names who should answer (``to``) and who asked (``by``); a
-        follow-up names who it is for (``for``) and who left it (``by``). Names
-        match exactly: no case folding, no prefixes.
+        follow-up names who it is for (``for``) and who left it (``by``).
         """
-        if not isinstance(name, str) or not 1 <= len(name) <= 200:
+        names = [name] if isinstance(name, str) else list(name) if isinstance(name, (list, tuple, set, frozenset)) else []
+        if not names or any(not isinstance(n, str) or not 1 <= len(n) <= 200 for n in names):
             invalid("Name the actor in 1 to 200 characters")
+        names = sorted(set(names))
         with self._lock:
             if not self._has_schema():
                 return []
             self._refuse_stale()
             paths = ['$.metadata."daymark.question".to', '$.metadata."daymark.question".by',
                      '$.metadata."daymark.followup".for', '$.metadata."daymark.followup".by']
+            placeholders = ",".join("?" for _ in names)
             try:
                 rows = self.db.execute(
                     "SELECT data FROM daymark_entities WHERE workspace=? AND kind='task' AND archived=0 "
                     "AND status IN ('open','waiting') AND ("
-                    + " OR ".join("json_extract(data,?)=?" for _ in paths) + ") ORDER BY id",
-                    (workspace, *[x for path in paths for x in (path, name)]),
+                    + " OR ".join(f"json_extract(data,?) IN ({placeholders})" for _ in paths) + ") ORDER BY id",
+                    (workspace, *[x for path in paths for x in (path, *names)]),
                 ).fetchall()
             except sqlite3.OperationalError as exc:
                 if "no such function" not in str(exc):
@@ -1212,6 +1216,16 @@ class Store:
             if raw.get("workspace", workspace) != workspace or raw.get("version", 1) != 1:
                 invalid("Invalid creation identity or version")
             raw.update(workspace=workspace, version=1)
+            if (
+                raw.get("kind") == "task"
+                and raw.get("status", "open") != "proposed"
+                and self._actor
+                and self._actor in self._propose_only_locked(workspace)
+            ):
+                raise DomainError(
+                    "forbidden",
+                    f"Actor {self._actor} may only propose tasks in this workspace",
+                )
             raw.setdefault("id", uuid.uuid4().hex)
             if self.db.execute(
                 "SELECT 1 FROM daymark_entities WHERE workspace=? AND id=?",
@@ -1307,7 +1321,8 @@ class Store:
                     require_visible_proposal(before)
                     raw["status"] = "waiting" if before["waiting_on"] else "open"
             elif action in {"complete", "cancel", "reopen", "archive", "skip", "delete"}:
-                if set(payload) - {"id", "completed_at"}:
+                allowed = {"id", "completed_at", "actual_duration_minutes"} if action == "complete" else {"id", "completed_at"}
+                if set(payload) - allowed:
                     invalid("Unexpected action fields")
                 if before["status"] == "proposed" and action in {"complete", "skip", "reopen"}:
                     invalid("Accept or dismiss a proposal first")
@@ -1317,6 +1332,8 @@ class Store:
                     raw["archived"] = True
                 elif action == "complete":
                     raw.update(status="completed", completed_at=payload.get("completed_at", now))
+                    if "actual_duration_minutes" in payload:
+                        raw["actual_duration_minutes"] = payload["actual_duration_minutes"]
                     if before["kind"] == "condition":
                         raw["condition"] = "met"
                 elif action in {"cancel", "skip"}:
@@ -1573,14 +1590,17 @@ class Store:
         previous = old.get("values") or {}
         changed = [k for k, v in values.items() if previous.get(k) != v]
         if changed:
-            declared = {f["id"]: f for f in (project or {}).get("fields", [])}
+            declared = {
+                **{f["id"]: f for f in self._workspace_fields_locked(raw["workspace"])},
+                **{f["id"]: f for f in (project or {}).get("fields", [])},
+            }
             for key in changed:
                 if key not in declared:
                     raise DomainError(
                         "invalid",
-                        "Unknown field for this project"
+                        "Unknown field for this project or workspace"
                         if declared
-                        else "This project declares no fields",
+                        else "This project and workspace declare no fields",
                         sorted(declared),
                     )
                 self._check_value(raw["workspace"], declared[key], values[key])
@@ -1606,6 +1626,187 @@ class Store:
                 or milestone["project_id"] != raw.get("project_id")
             ):
                 invalid("A task belongs to a milestone task in its own project")
+
+    def _propose_only_locked(self, workspace):
+        if not self._has_schema("daymark_scheduler"):
+            return []
+        row = self.db.execute(
+            "SELECT value FROM daymark_scheduler WHERE key=?",
+            (f"propose_only:{workspace}",),
+        ).fetchone()
+        return json.loads(row[0]) if row else []
+
+    def propose_only_actors(self, workspace):
+        """Actors in this workspace restricted to creating proposed tasks rather than open tasks."""
+        with self._lock:
+            if not self._has_schema():
+                return []
+            self._refuse_stale()
+            return self._propose_only_locked(workspace)
+
+    def set_propose_only(self, workspace, actors):
+        """Set which actors may only propose tasks (empty list lifts the restriction)."""
+        if (
+            not isinstance(workspace, str)
+            or not 1 <= len(workspace) <= 128
+            or not isinstance(actors, list)
+            or len(actors) > 100
+            or any(not isinstance(x, str) or not 1 <= len(x.strip()) <= 200 for x in actors)
+        ):
+            invalid("Propose-only actors must be a list of at most 100 actor names")
+        cleaned = sorted({x.strip() for x in actors})
+        with self._transaction(write=True):
+            self.db.execute(
+                "INSERT INTO daymark_scheduler VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (f"propose_only:{workspace}", canonical(cleaned)),
+            )
+            return cleaned
+
+    def create_grant(
+        self,
+        workspace,
+        *,
+        scope,
+        grantee="*",
+        response_kind=None,
+        granted_by=None,
+        rationale=None,
+        expires_at=None,
+        id=None,
+        now=None,
+    ):
+        """Create a visible, scoped, revocable standing grant (both people and agents may create)."""
+        from .coordination import RESPONSE_KINDS
+
+        if not isinstance(workspace, str) or not 1 <= len(workspace) <= 128:
+            invalid("Workspace required")
+        if not isinstance(scope, str) or not 1 <= len(scope.strip()) <= 200:
+            invalid("Grant scope must be 1 to 200 characters")
+        if not isinstance(grantee, str) or not 1 <= len(grantee.strip()) <= 200:
+            invalid("Grant grantee must be 1 to 200 characters (or '*')")
+        if response_kind is not None and response_kind not in RESPONSE_KINDS:
+            invalid(f"response_kind must be one of: {', '.join(RESPONSE_KINDS)}")
+        if rationale is not None and (not isinstance(rationale, str) or len(rationale) > 1000):
+            invalid("Grant rationale must be at most 1,000 characters")
+        exp = normalize_now(expires_at).isoformat() if expires_at else None
+        grant_id = id or f"gr-{uuid.uuid4().hex[:8]}"
+        stamp = normalize_now(now).isoformat()
+        record = {
+            "id": grant_id,
+            "workspace": workspace,
+            "scope": scope.strip(),
+            "grantee": grantee.strip(),
+            "response_kind": response_kind,
+            "granted_by": granted_by or "unknown",
+            "rationale": rationale.strip() if isinstance(rationale, str) and rationale.strip() else None,
+            "created_at": stamp,
+            "expires_at": exp,
+            "active": True,
+            "revoked_at": None,
+            "revoked_by": None,
+        }
+        with self._transaction(write=True):
+            self.db.execute(
+                "INSERT INTO daymark_scheduler VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (f"grant:{workspace}:{grant_id}", canonical(record)),
+            )
+            return record
+
+    def revoke_grant(self, workspace, grant_id, *, revoked_by=None, now=None):
+        """Revoke an existing standing grant while preserving its audit trail."""
+        key = f"grant:{workspace}:{grant_id}"
+        with self._transaction(write=True):
+            row = self.db.execute("SELECT value FROM daymark_scheduler WHERE key=?", (key,)).fetchone()
+            if not row:
+                raise DomainError("not_found", f"Grant not found: {grant_id}")
+            record = json.loads(row[0])
+            record["active"] = False
+            record["revoked_at"] = normalize_now(now).isoformat()
+            record["revoked_by"] = revoked_by or "unknown"
+            self.db.execute("UPDATE daymark_scheduler SET value=? WHERE key=?", (canonical(record), key))
+            return record
+
+    def list_grants(self, workspace, *, include_revoked=False, now=None):
+        """List standing grants in this workspace."""
+        ref_now = normalize_now(now)
+        prefix = f"grant:{workspace}:"
+        with self._lock:
+            if not self._has_schema("daymark_scheduler"):
+                return []
+            self._refuse_stale()
+            rows = self.db.execute(
+                "SELECT value FROM daymark_scheduler WHERE key LIKE ? ORDER BY key",
+                (prefix + "%",),
+            ).fetchall()
+            out = []
+            for (raw,) in rows:
+                item = json.loads(raw)
+                expired = bool(item.get("expires_at") and normalize_now(item["expires_at"]) <= ref_now)
+                if not include_revoked and (not item.get("active") or expired):
+                    continue
+                out.append({**item, "expired": expired})
+            return out
+
+    def matching_grant(self, workspace, *, scope, grantee=None, response_kind=None, now=None):
+        """Return the first active, non-expired standing grant covering this scope/grantee/kind."""
+        if not scope:
+            return None
+        wanted_scope = scope.strip()
+        for grant in self.list_grants(workspace, include_revoked=False, now=now):
+            if grant["scope"] != wanted_scope:
+                continue
+            if grant["grantee"] != "*" and grantee is not None and grant["grantee"] != grantee:
+                continue
+            if grant["response_kind"] is not None and grant["response_kind"] != response_kind:
+                continue
+            return grant
+        return None
+
+    def _workspace_fields_locked(self, workspace):
+        if not self._has_schema("daymark_scheduler"):
+            return []
+        row = self.db.execute(
+            "SELECT value FROM daymark_scheduler WHERE key=?",
+            (f"workspace_fields:{workspace}",),
+        ).fetchone()
+        return json.loads(row[0]) if row else []
+
+    def workspace_fields(self, workspace):
+        """Workspace-level typed field declarations for plugins and cross-project methods (K3)."""
+        with self._lock:
+            if not self._has_schema():
+                return []
+            self._refuse_stale()
+            return self._workspace_fields_locked(workspace)
+
+    def set_workspace_fields(self, workspace, fields):
+        """Replace workspace-level typed field declarations (validated against FieldDef, max 50)."""
+        from .models import FieldDef
+
+        if not isinstance(workspace, str) or not 1 <= len(workspace) <= 128:
+            invalid("Workspace required")
+        if not isinstance(fields, list) or len(fields) > 50:
+            invalid("Declare up to 50 workspace fields as a list")
+        validated = []
+        seen = set()
+        for item in fields:
+            try:
+                parsed = FieldDef.model_validate(item).model_dump(mode="json")
+            except ValidationError as exc:
+                raise DomainError("invalid", "Invalid field definition", [str(exc)]) from exc
+            if parsed["id"] in seen:
+                invalid(f"Duplicate workspace field id: {parsed['id']}")
+            seen.add(parsed["id"])
+            validated.append(parsed)
+        with self._transaction(write=True):
+            self.db.execute(
+                "INSERT INTO daymark_scheduler VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (f"workspace_fields:{workspace}", canonical(validated)),
+            )
+            return validated
 
     def _check_value(self, workspace, field, value):
         kind, name = field["type"], field["id"]
@@ -2686,4 +2887,6 @@ def _seen_key(workspace, reader):
 def _names(entity, name):
     meta = entity.get("metadata") or {}
     question, followup = meta.get("daymark.question") or {}, meta.get("daymark.followup") or {}
-    return name in (question.get("to"), question.get("by"), followup.get("for"), followup.get("by"))
+    targets = {name} if isinstance(name, str) else set(name)
+    values = {question.get("to"), question.get("by"), followup.get("for"), followup.get("by")}
+    return bool(targets & values)
