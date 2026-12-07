@@ -4,6 +4,10 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+- Pay down K1–K3 kernel debt: declarative per-kind field shapes (`KIND_FIELDS`
+  and `REMINDER_DELIVERY_FIELDS`), built-in `pressure` rank strategy, and
+  workspace-level typed fields (`workspace_fields` / `set_workspace_fields`) for
+  plugins and cross-project methods.
 - Add K4 core work fields: `actual_duration_minutes` (`done --actual-minutes`),
   `parked` status (`daymark park` / `resume`), structured `waiting_detail`
   (`wait --asked-on --next-nudge` and `daymark nudge`), and `kind: day` records

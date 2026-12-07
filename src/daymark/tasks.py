@@ -545,8 +545,10 @@ class Tasks:
         An empty value clears the field. Unknown fields are left for the engine to
         refuse with the list of declared ones."""
         declared = {}
+        if hasattr(self.engine, "workspace_fields"):
+            declared.update({f["id"]: f for f in self.engine.workspace_fields(*self._ws)})
         if project:
-            declared = {f["id"]: f for f in self.engine.get(*self._ws, project)["fields"]}
+            declared.update({f["id"]: f for f in self.engine.get(*self._ws, project)["fields"]})
         out = {}
         for pair in pairs or []:
             key, sep, text = pair.partition("=")
@@ -759,6 +761,15 @@ class Tasks:
             description=description,
             op=op,
         )
+
+    def workspace_fields(self):
+        """List workspace-level typed field declarations (K3)."""
+        return self.engine.workspace_fields(*self._ws)
+
+    def set_workspace_fields(self, fields):
+        """Set workspace-level typed field declarations (list of dicts or CLI spec string)."""
+        parsed = parse_fields(fields) if isinstance(fields, str) else list(fields)
+        return self.engine.set_workspace_fields(*self._ws, parsed)
 
     def actors(self, *, type=None, archived=False):
         """List registered actors in this workspace, optionally filtered by actor_type."""

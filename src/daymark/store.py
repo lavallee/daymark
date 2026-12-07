@@ -1580,14 +1580,17 @@ class Store:
         previous = old.get("values") or {}
         changed = [k for k, v in values.items() if previous.get(k) != v]
         if changed:
-            declared = {f["id"]: f for f in (project or {}).get("fields", [])}
+            declared = {
+                **{f["id"]: f for f in self._workspace_fields_locked(raw["workspace"])},
+                **{f["id"]: f for f in (project or {}).get("fields", [])},
+            }
             for key in changed:
                 if key not in declared:
                     raise DomainError(
                         "invalid",
-                        "Unknown field for this project"
+                        "Unknown field for this project or workspace"
                         if declared
-                        else "This project declares no fields",
+                        else "This project and workspace declare no fields",
                         sorted(declared),
                     )
                 self._check_value(raw["workspace"], declared[key], values[key])
@@ -1613,6 +1616,50 @@ class Store:
                 or milestone["project_id"] != raw.get("project_id")
             ):
                 invalid("A task belongs to a milestone task in its own project")
+
+    def _workspace_fields_locked(self, workspace):
+        if not self._has_schema("daymark_scheduler"):
+            return []
+        row = self.db.execute(
+            "SELECT value FROM daymark_scheduler WHERE key=?",
+            (f"workspace_fields:{workspace}",),
+        ).fetchone()
+        return json.loads(row[0]) if row else []
+
+    def workspace_fields(self, workspace):
+        """Workspace-level typed field declarations for plugins and cross-project methods (K3)."""
+        with self._lock:
+            if not self._has_schema():
+                return []
+            self._refuse_stale()
+            return self._workspace_fields_locked(workspace)
+
+    def set_workspace_fields(self, workspace, fields):
+        """Replace workspace-level typed field declarations (validated against FieldDef, max 50)."""
+        from .models import FieldDef
+
+        if not isinstance(workspace, str) or not 1 <= len(workspace) <= 128:
+            invalid("Workspace required")
+        if not isinstance(fields, list) or len(fields) > 50:
+            invalid("Declare up to 50 workspace fields as a list")
+        validated = []
+        seen = set()
+        for item in fields:
+            try:
+                parsed = FieldDef.model_validate(item).model_dump(mode="json")
+            except ValidationError as exc:
+                raise DomainError("invalid", "Invalid field definition", [str(exc)]) from exc
+            if parsed["id"] in seen:
+                invalid(f"Duplicate workspace field id: {parsed['id']}")
+            seen.add(parsed["id"])
+            validated.append(parsed)
+        with self._transaction(write=True):
+            self.db.execute(
+                "INSERT INTO daymark_scheduler VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (f"workspace_fields:{workspace}", canonical(validated)),
+            )
+            return validated
 
     def _check_value(self, workspace, field, value):
         kind, name = field["type"], field["id"]

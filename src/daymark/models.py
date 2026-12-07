@@ -694,3 +694,55 @@ def normalize_now(now=None):
 
 def retry_delay(attempts: int):
     return timedelta(seconds=min(3600, 2 ** min(attempts, 12)))
+
+
+# K1: Explicit per-kind field ownership over the shared base, separating reminder
+# delivery state from ordinary task/project/actor/day shapes.
+ENTITY_BASE_FIELDS: frozenset[str] = frozenset({
+    "id", "workspace", "kind", "version", "title", "status", "archived",
+    "description", "scope", "source_refs", "metadata", "notes",
+    "created_at", "updated_at", "completed_at",
+})
+REMINDER_DELIVERY_FIELDS: frozenset[str] = frozenset({
+    "task_id", "scheduled_at", "channel", "recipient_id", "reminder_state",
+    "attempts", "retry_at", "lease_owner", "lease_token", "lease_until",
+    "delivery_key", "error",
+})
+KIND_FIELDS: dict[str, frozenset[str]] = {
+    "task": ENTITY_BASE_FIELDS | {
+        "priority", "assignee_id", "delegate_id", "beneficiary_ids", "parent_id",
+        "project_id", "goal_id", "label_ids", "context_ids", "depends_on",
+        "checklist", "waiting_on", "waiting_detail", "estimate_minutes",
+        "actual_duration_minutes", "next_move", "focus", "stage", "rank",
+        "milestone", "milestone_id", "type", "values", "advances",
+        "claimed_by", "claim_until", "deadline", "planned", "earliest_start",
+        "latest_target", "recurrence", "series_id", "occurrence_key",
+    },
+    "project": ENTITY_BASE_FIELDS | {
+        "priority", "assignee_id", "beneficiary_ids", "parent_id", "goal_id",
+        "label_ids", "context_ids", "stages", "types", "fields", "managed_by",
+        "deadline", "planned", "earliest_start", "latest_target",
+    },
+    "goal": ENTITY_BASE_FIELDS | {
+        "priority", "assignee_id", "beneficiary_ids", "parent_id", "label_ids",
+        "context_ids", "measure", "deadline", "planned", "earliest_start",
+        "latest_target",
+    },
+    "condition": ENTITY_BASE_FIELDS | {"goal_id", "depends_on", "condition"},
+    "actor": ENTITY_BASE_FIELDS | {"actor_type", "aliases", "messaging_principal"},
+    "day": ENTITY_BASE_FIELDS | {"day_date", "capacity_minutes", "planned_task_ids"},
+    "reminder": ENTITY_BASE_FIELDS | REMINDER_DELIVERY_FIELDS,
+    "filter": ENTITY_BASE_FIELDS | {"filter"},
+    "person": ENTITY_BASE_FIELDS,
+    "principal": ENTITY_BASE_FIELDS,
+    "label": ENTITY_BASE_FIELDS,
+    "context": ENTITY_BASE_FIELDS,
+    "memory": ENTITY_BASE_FIELDS,
+}
+
+
+def entity_shape(kind: str) -> frozenset[str]:
+    """Return the fields owned by one entity kind."""
+    if kind not in KIND_FIELDS:
+        raise DomainError("invalid", f"Unknown entity kind: {kind}")
+    return KIND_FIELDS[kind]
