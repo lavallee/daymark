@@ -103,6 +103,7 @@ REFS = {
     "advances": {"condition"},
     "milestone_id": {"task"},
     "task_id": {"task"},
+    "planned_task_ids": {"task"},
     "recipient_id": {"person", "principal", "actor"},
 }
 
@@ -1310,7 +1311,8 @@ class Store:
                     require_visible_proposal(before)
                     raw["status"] = "waiting" if before["waiting_on"] else "open"
             elif action in {"complete", "cancel", "reopen", "archive", "skip", "delete"}:
-                if set(payload) - {"id", "completed_at"}:
+                allowed = {"id", "completed_at", "actual_duration_minutes"} if action == "complete" else {"id", "completed_at"}
+                if set(payload) - allowed:
                     invalid("Unexpected action fields")
                 if before["status"] == "proposed" and action in {"complete", "skip", "reopen"}:
                     invalid("Accept or dismiss a proposal first")
@@ -1320,6 +1322,8 @@ class Store:
                     raw["archived"] = True
                 elif action == "complete":
                     raw.update(status="completed", completed_at=payload.get("completed_at", now))
+                    if "actual_duration_minutes" in payload:
+                        raw["actual_duration_minutes"] = payload["actual_duration_minutes"]
                     if before["kind"] == "condition":
                         raw["condition"] = "met"
                 elif action in {"cancel", "skip"}:

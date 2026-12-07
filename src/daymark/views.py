@@ -35,8 +35,10 @@ LIST_FIELDS = (
     "earliest_start",
     "latest_target",
     "waiting_on",
+    "waiting_detail",
     "focus",
     "estimate_minutes",
+    "actual_duration_minutes",
     "project_id",
     "parent_id",
     "milestone_id",
@@ -76,7 +78,7 @@ def whose_move(item, *, project=None, now=None) -> dict | None:
     explicit next_move (person/answer/agent), delegate (doer), then assignee
     (accountable). Returns None for non-tasks, archived or finished work.
     """
-    if item.get("kind") != "task" or item.get("archived") or item.get("status") in DONE:
+    if item.get("kind") != "task" or item.get("archived") or item.get("status") in (*DONE, "parked"):
         return None
     from . import coordination
 

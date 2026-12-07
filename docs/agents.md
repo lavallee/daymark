@@ -208,7 +208,9 @@ daymark propose "Check the smoke alarms" --plan +2w --source mail:message:42
 | `focus ID [--rank N]` / `unfocus ID` | Put a task on, or take it off, the person's own short list. Focus is their ordering, set at their request. It is not a date or a priority, and finishing a task clears it. |
 | `claim ID [--minutes N]` / `release ID [--note TEXT]` | Take or give back a task. A claim lapses on its own (default 60 minutes), so a crashed session cannot hold work forever. |
 | `note ID "text"` | Append a progress note with your actor name and the time. Notes cannot be rewritten. |
-| `done ID [--note T]` | Complete. A repeating task creates its next round when the rule supplies one. Its event in `activity` gives the actual ID, including when a usual round name was already in use. |
+| `done ID [--note T] [--actual-minutes N]` | Complete, optionally recording actual duration beside the estimate. A repeating task creates its next round when the rule supplies one. Its event in `activity` gives the actual ID, including when a usual round name was already in use. |
+| `park ID [--note T]` / `nudge ID [--next D] [--note T]` | Shelve an open or waiting task (`status=parked`; restore with `resume`), or record a follow-up nudge (`nudge_count`, `next_nudge`) on a waiting task. |
+| `day [DATE] [--capacity MIN] [--task ID ...]` | Show or update a day record (`day-YYYY-MM-DD`) holding daily capacity, planned tasks, computed planned/actual minutes, and daily notes. |
 | `skip ID` | Pass over one visible open or waiting round of a recurring task. Use `cancel ID` to retire a one-off task. |
 | `wait ID --on WHO [--until D]` / `resume ID` | Park on a person or event. `resume` makes the task actionable now, lifting a start date that is still ahead. |
 | `defer ID D` | Hide until a date. The deadline does not move. |

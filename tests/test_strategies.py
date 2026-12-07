@@ -467,6 +467,11 @@ def test_a_0_4_0_database_upgrades_in_place(tmp_path):
             "aliases": [],
             "messaging_principal": None,
             "delegate_id": None,
+            "waiting_detail": None,
+            "actual_duration_minutes": None,
+            "day_date": None,
+            "capacity_minutes": None,
+            "planned_task_ids": [],
         }
     check = sqlite3.connect(path)
     assert check.execute("SELECT count(*) FROM daymark_events").fetchone()[0] == events

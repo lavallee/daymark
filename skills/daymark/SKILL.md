@@ -211,6 +211,11 @@ In MCP, pass `forecast=skip` or `forecast=done` to `daymark_view` with
   means timeout, which is not an answer.
 - `daymark followup ID "Check the build" --in 10min` leaves ready work for a
   later agent session. Intervals are `10min`, `2h`, `1d`.
+- `daymark park ID [--note TEXT]` shelves an open or waiting task without
+  cancelling it (`resume ID` restores it). `daymark wait ID --on WHO --asked-on D
+  --next-nudge D` and `daymark nudge ID [--next D]` track waiting-for nudges.
+  `daymark done ID --actual-minutes N` records actual effort. `daymark day [DATE]
+  [--capacity MIN] [--task ID]` manages a daily capacity and plan record.
 - `daymark actor add "Name" [--type person|agent|service] [--alias A] [--principal P]`
   and `daymark actor list` manage the workspace actor directory. Use `--assignee`
   for the accountable owner and `--delegate` for the actor carrying out the work;

@@ -602,6 +602,12 @@ class Tasks:
                 out["context_ids"] = list(value)
             elif key == "minutes":
                 out["estimate_minutes"] = value
+            elif key == "actual_minutes":
+                out["actual_duration_minutes"] = value
+            elif key == "capacity":
+                out["capacity_minutes"] = value
+            elif key == "planned_tasks":
+                out["planned_task_ids"] = list(value)
             elif key == "move":
                 out["next_move"] = value or None
             elif key in {"scope", "stage", "managed_by", "type"}:
@@ -827,8 +833,32 @@ class Tasks:
             retryable=op is not None, expected_version=expected_version,
         )
 
-    def done(self, id, *, note=None, op=None, expected_version=None):
-        return self._with_note(id, "complete", {}, note, op, expected_version)
+    def done(self, id, *, note=None, actual_minutes=None, op=None, expected_version=None):
+        fields = {"actual_duration_minutes": actual_minutes} if actual_minutes is not None else {}
+        return self._with_note(id, "complete", fields, note, op, expected_version)
+
+    def park(self, id, *, note=None, op=None, expected_version=None, review_token=None):
+        """Shelve an open or waiting task without cancelling it. Resume to make it active again."""
+        def build(current, retry):
+            self._check_wait_state(current, retry)
+            if current["kind"] != "task":
+                raise DomainError("invalid", "Only tasks can be parked")
+            if current["status"] == "proposed":
+                raise DomainError("invalid", "Accept or dismiss a proposal first")
+            return {"status": "parked"}
+
+        if note:
+            base = self._op_id(op)
+            current = self.engine.get(*self._ws, id)
+            self._check_wait_state(current, None)
+            if current["kind"] != "task":
+                raise DomainError("invalid", "Only tasks can be parked")
+            if current["status"] == "proposed":
+                raise DomainError("invalid", "Accept or dismiss a proposal first")
+            return self._with_note(id, "update", {"status": "parked"}, note, base, expected_version)
+        return self._act(
+            id, "update", build=build, op=op, expected_version=expected_version, review_token=review_token
+        )
 
     def skip(self, id, *, op=None):
         """Pass over one occurrence of a recurring task without recording completion."""
@@ -1264,13 +1294,36 @@ class Tasks:
         if current["status"] in {"completed", "cancelled"}:
             raise DomainError("conflict", f"This record is {current['status']}. Reopen it to restart work.")
 
-    def wait(self, id, on, *, until=None, op=None, expected_version=None, review_token=None):
-        """Park a task on someone or something else; optionally hide it until a date."""
+    def wait(
+        self,
+        id,
+        on,
+        *,
+        until=None,
+        asked_on=None,
+        next_nudge=None,
+        op=None,
+        expected_version=None,
+        review_token=None,
+    ):
+        """Park a task on someone or something else; optionally hide it until a date or track nudges."""
         def build(current, retry):
             self._check_wait_state(current, retry)
             changes = {"status": "waiting", "waiting_on": on}
             if until:
                 changes["earliest_start"] = parse_when(until, self.timezone, self._now, _replay=bool(retry))
+            if asked_on is not None or next_nudge is not None:
+                prev = current.get("waiting_detail") or {}
+                detail = {
+                    "asked_on": parse_when(asked_on, self.timezone, self._now, _replay=bool(retry))
+                    if asked_on
+                    else prev.get("asked_on") or parse_when("today", self.timezone, self._now, _replay=bool(retry)),
+                    "next_nudge": parse_when(next_nudge, self.timezone, self._now, _replay=bool(retry))
+                    if next_nudge
+                    else prev.get("next_nudge"),
+                    "nudge_count": prev.get("nudge_count", 0),
+                }
+                changes["waiting_detail"] = detail
             return changes
 
         return self._act(
@@ -1278,12 +1331,41 @@ class Tasks:
             review_token=review_token, date_keys=("earliest_start",) if isinstance(until, str) else (),
         )
 
+    def nudge(self, id, *, next_nudge=None, note=None, op=None, expected_version=None, review_token=None):
+        """Record a follow-up nudge on a waiting task and optionally schedule the next nudge."""
+        def build(current, retry):
+            self._check_wait_state(current, retry)
+            if current["kind"] != "task" or current["status"] != "waiting":
+                raise DomainError("conflict", "Nudge requires a waiting task")
+            prev = current.get("waiting_detail") or {}
+            detail = {
+                "asked_on": prev.get("asked_on") or parse_when("today", self.timezone, self._now, _replay=bool(retry)),
+                "next_nudge": (
+                    None
+                    if next_nudge == ""
+                    else parse_when(next_nudge, self.timezone, self._now, _replay=bool(retry))
+                    if next_nudge is not None
+                    else prev.get("next_nudge")
+                ),
+                "nudge_count": prev.get("nudge_count", 0) + 1,
+            }
+            return {"waiting_detail": detail}
+
+        if note:
+            base = self._op_id(op)
+            current = self.engine.get(*self._ws, id)
+            changes = build(current, None)
+            return self._with_note(id, "update", changes, note, base, expected_version)
+        return self._act(
+            id, "update", build=build, op=op, expected_version=expected_version, review_token=review_token
+        )
+
     def resume(self, id, *, op=None, expected_version=None, review_token=None):
-        """Stop waiting and make the task actionable now, lifting a future start date."""
+        """Stop waiting or unpark a task and make it actionable now, lifting a future start date."""
 
         def build(current, retry):
             self._check_wait_state(current, retry)
-            out = {"status": "open", "waiting_on": None}
+            out = {"status": "open", "waiting_on": None, "waiting_detail": None}
             if retry:
                 if current["earliest_start"] and not retry["result"]["earliest_start"]:
                     out["earliest_start"] = None
@@ -1293,6 +1375,100 @@ class Tasks:
             return out
 
         return self._act(id, "update", op=op, build=build, expected_version=expected_version, review_token=review_token)
+
+    def _day_key(self, date=None):
+        parsed = parse_when(date or "today", self.timezone, self._now)
+        iso = parsed.get("date") or parsed["at"][:10]
+        return iso, f"day-{iso}"
+
+    def day_set(
+        self,
+        date=None,
+        *,
+        capacity=None,
+        tasks=None,
+        title=None,
+        description=None,
+        note=None,
+        op=None,
+    ):
+        """Create or update a day record (capacity, planned task IDs, and daily note)."""
+        iso, day_id = self._day_key(date)
+        existing = None
+        try:
+            existing = self.engine.get(*self._ws, day_id)
+        except Exception as exc:
+            if not self._missing(exc):
+                raise
+        if existing is None:
+            fields = {"day_date": iso}
+            if capacity is not None:
+                fields["capacity"] = capacity
+            if tasks is not None:
+                fields["planned_tasks"] = list(tasks)
+            if description is not None:
+                fields["description"] = description
+            return self.add(title or f"Day {iso}", kind="day", id=day_id, note=note, op=op, **fields)
+        changes = {}
+        if capacity is not None:
+            changes["capacity"] = capacity
+        if tasks is not None:
+            changes["planned_tasks"] = list(tasks)
+        if title is not None:
+            changes["title"] = title
+        if description is not None:
+            changes["description"] = description
+        if note and not changes:
+            return self.note(day_id, note, op=op)
+        if note:
+            base = self._op_id(op)
+            self.note(day_id, note, op=f"{base}:note")
+            return self.edit(day_id, op=f"{base}:edit", **changes)
+        if not changes:
+            return existing
+        return self.edit(day_id, op=op, **changes)
+
+    def day_show(self, date=None):
+        """Read one day's capacity, planned tasks, and computed planned/actual minutes."""
+        iso, day_id = self._day_key(date)
+        record = None
+        try:
+            record = self.engine.get(*self._ws, day_id)
+        except Exception as exc:
+            if not self._missing(exc):
+                raise
+        planned_ids = list(record["planned_task_ids"]) if record else []
+        planned_tasks = []
+        planned_minutes = 0
+        actual_minutes = 0
+        for tid in planned_ids:
+            try:
+                task = self.engine.get(*self._ws, tid)
+            except Exception as exc:
+                if not self._missing(exc):
+                    raise
+                continue
+            planned_minutes += task.get("estimate_minutes") or 0
+            actual_minutes += task.get("actual_duration_minutes") or 0
+            planned_tasks.append({
+                "id": task["id"],
+                "title": task["title"],
+                "status": task["status"],
+                "estimate_minutes": task.get("estimate_minutes"),
+                "actual_duration_minutes": task.get("actual_duration_minutes"),
+            })
+        capacity = record.get("capacity_minutes") if record else None
+        remaining = (capacity - planned_minutes) if capacity is not None else None
+        return {
+            "date": iso,
+            "id": day_id,
+            "record": record,
+            "capacity_minutes": capacity,
+            "planned_minutes": planned_minutes,
+            "actual_minutes": actual_minutes,
+            "remaining_capacity_minutes": remaining,
+            "tasks": planned_tasks,
+        }
 
     def defer(self, id, until, *, op=None):
         """Hide a task from ready work until a date. Its deadline does not move."""

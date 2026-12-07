@@ -4,6 +4,10 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+- Add K4 core work fields: `actual_duration_minutes` (`done --actual-minutes`),
+  `parked` status (`daymark park` / `resume`), structured `waiting_detail`
+  (`wait --asked-on --next-nudge` and `daymark nudge`), and `kind: day` records
+  (`daymark day` with capacity, planned tasks, and computed remaining capacity).
 - Add a first-class workspace actor directory (`kind: actor` with `actor_type`,
   `aliases`, and `messaging_principal`) and `daymark actor add` / `list`.
 - Separate accountable (`assignee_id`), doer (`delegate_id` / `--delegate`),

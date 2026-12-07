@@ -821,6 +821,23 @@ def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
             out.append("aliases: " + ", ".join(item["aliases"]))
         if item.get("messaging_principal"):
             out.append(f"principal: {item['messaging_principal']}")
+    if item.get("actual_duration_minutes") is not None:
+        out.append(f"actual duration: {item['actual_duration_minutes']} min")
+    if item.get("waiting_detail"):
+        wd = item["waiting_detail"]
+        parts = [f"nudges {wd.get('nudge_count', 0)}"]
+        if wd.get("asked_on"):
+            parts.append("asked " + when(wd["asked_on"]))
+        if wd.get("next_nudge"):
+            parts.append("next nudge " + when(wd["next_nudge"]))
+        out.append("waiting detail: " + ", ".join(parts))
+    if item["kind"] == "day":
+        if item.get("day_date"):
+            out.append(f"day: {item['day_date']}")
+        if item.get("capacity_minutes") is not None:
+            out.append(f"capacity: {item['capacity_minutes']} min")
+        if item.get("planned_task_ids"):
+            out.append("planned tasks: " + ", ".join(item["planned_task_ids"]))
     if ctx.get("whose_move"):
         wm = ctx["whose_move"]
         who = wm["actor"] or "unassigned"
@@ -870,6 +887,24 @@ def actors_text(items) -> str:
         if item.get("messaging_principal"):
             bits.append("principal: " + item["messaging_principal"])
         lines.append(f"{item['id']}  {item['title']}  [{'; '.join(bits)}]")
+    return "\n".join(lines)
+
+
+def day_text(view) -> str:
+    head = [f"Day {view['date']}"]
+    if view["capacity_minutes"] is not None:
+        head.append(f"capacity {view['capacity_minutes']}m")
+    head.append(f"planned {view['planned_minutes']}m")
+    if view["actual_minutes"]:
+        head.append(f"actual {view['actual_minutes']}m")
+    if view["remaining_capacity_minutes"] is not None:
+        head.append(f"remaining {view['remaining_capacity_minutes']}m")
+    lines = ["  ".join(head)]
+    for task in view["tasks"]:
+        est = f" ({task['estimate_minutes']}m)" if task.get("estimate_minutes") else ""
+        lines.append(f"  {task['id']}  {task['title']}  [{task['status']}]{est}")
+    if not view["tasks"]:
+        lines.append("  No planned tasks.")
     return "\n".join(lines)
 
 
@@ -1187,6 +1222,7 @@ Commands (add --json to any for structured output)
               [--after ID] [--parent ID] [--project ID] [--assignee WHO] [--delegate WHO]
               [--waiting-on WHO] [--move person|answer|agent] [--minutes N] [--scope NAME] [--note TEXT]
   daymark actor add "Name" [--type person|agent|service] [--alias A] [--principal P] / actor list
+  daymark park ID [--note TEXT] / nudge ID [--next D] / day [DATE] [--capacity N] [--task ID]
   daymark propose "Title" [...]     suggest; a person runs accept/dismiss ID [--if-review TOKEN]
   daymark policy --versioned       review local proposal deciders and their version
     policy --deciders NAME,NAME --if-version N --operation-id ID replaces the list.
