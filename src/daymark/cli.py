@@ -383,6 +383,8 @@ def _simple_commands(sub) -> None:
     inbox.add_argument("--for", dest="for_", metavar="WHO", help="Actor name or person ID (default: --as)")
     inbox.add_argument("--after", type=_activity_cursor, metavar="CURSOR", help="Also read mentions after this cursor")
     inbox.add_argument("--count", action="store_true", help="Print counts and the cursor only, for a hook or a scheduler")
+    inbox.add_argument("--all-workspaces", action="store_true", help="Aggregate across all workspaces with reasons")
+    inbox.add_argument("--push-mode", choices=["velocity", "selective"], default="velocity", help="Delivery classification")
     digest = add("digest", "What needs a person and what changed since they last looked")
     digest.add_argument("--for", dest="for_", metavar="PERSON", help="The person (default: --as)")
     seen = add("seen", "Mark a person's digest read up to a cursor", writes=True)
@@ -1032,12 +1034,16 @@ def _simple(args, engine) -> int:
     elif name == "followup":
         entity(tasks.followup(args.id, args.text, after=args.after, for_=args.for_, op=op))
     elif name == "inbox":
-        view = tasks.inbox(args.for_, after=args.after)
-        if args.count:
-            counts = {k: len(view[k]) for k in coordination.INBOX_SECTIONS}
-            _print({"for": view["for"], **counts, "waking": view["waking"], "cursor": view["cursor"], "more": view["more"]})
+        if args.all_workspaces:
+            view = tasks.unified_inbox(args.for_, push_mode=args.push_mode)
+            out(view, render.unified_inbox_text(view))
         else:
-            out(view, render.inbox_text(view))
+            view = tasks.inbox(args.for_, after=args.after)
+            if args.count:
+                counts = {k: len(view[k]) for k in coordination.INBOX_SECTIONS}
+                _print({"for": view["for"], **counts, "waking": view["waking"], "cursor": view["cursor"], "more": view["more"]})
+            else:
+                out(view, render.inbox_text(view))
     elif name == "digest":
         view = tasks.digest(args.for_)
         out(view, render.digest_text(view))

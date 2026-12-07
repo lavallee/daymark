@@ -1406,6 +1406,62 @@ class Tasks:
         through = self.activity(limit=1)["head"] if through is None else cursor_number(through)
         return self.engine.mark_seen(self.workspace, reader, through)
 
+    def unified_inbox(self, name=None, *, workspaces=None, push_mode="velocity"):
+        """Aggregate inbox items across workspaces with explicit reasons and push classification.
+
+        ``push_mode="velocity"`` (default) marks every waking item for immediate push
+        to maximize throughput; ``push_mode="selective"`` pushes only credential asks,
+        P1 items, and asks, batching the rest into a digest.
+        """
+        if push_mode not in {"velocity", "selective"}:
+            raise DomainError("invalid", "push_mode must be velocity or selective")
+        if workspaces is None:
+            if not hasattr(self.engine, "workspaces"):
+                ws_list = [self.workspace]
+            else:
+                ws_list = [w["workspace"] for w in self.engine.workspaces()]
+        else:
+            ws_list = list(workspaces)
+        target = name or self._me() or self.actor
+        items = []
+        per_workspace = {}
+        for ws in ws_list:
+            view = Tasks(self.engine, ws, actor=self.actor, timezone=self.timezone, now=self._now).inbox(target)
+            per_workspace[ws] = {"waking": view["waking"], "cursor": view["cursor"]}
+            for section, reason in (
+                ("to_answer", "asked"),
+                ("to_do", "assigned"),
+                ("answered", "answered"),
+                ("followups", "followup"),
+                ("mentions", "mentioned"),
+            ):
+                for entry in view[section]:
+                    if push_mode == "velocity":
+                        delivery = "push"
+                    else:
+                        urgent = (
+                            entry.get("response_kind") == "credential"
+                            or entry.get("priority") == 1
+                            or reason == "asked"
+                        )
+                        delivery = "push" if urgent else "digest"
+                    items.append({
+                        **entry,
+                        "workspace": ws,
+                        "section": section,
+                        "reason": reason,
+                        "delivery": delivery,
+                    })
+        return {
+            "for": target,
+            "push_mode": push_mode,
+            "workspaces": ws_list,
+            "items": items,
+            "push_count": sum(1 for i in items if i["delivery"] == "push"),
+            "digest_count": sum(1 for i in items if i["delivery"] == "digest"),
+            "per_workspace": per_workspace,
+        }
+
     def digest(self, reader=None):
         """What a person should know, without marking anything seen.
 

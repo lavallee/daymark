@@ -890,6 +890,23 @@ def actors_text(items) -> str:
     return "\n".join(lines)
 
 
+def unified_inbox_text(view) -> str:
+    if not view["items"]:
+        return f"Inbox for {view['for']} (0 items across {len(view['workspaces'])} workspaces)."
+    lines = [
+        (
+            f"Inbox for {view['for']} ({len(view['items'])} items, "
+            f"push={view['push_count']}, digest={view['digest_count']}, mode={view['push_mode']}):"
+        )
+    ]
+    for item in view["items"]:
+        label = item.get("question") or item.get("title") or item["id"]
+        lines.append(
+            f"  [{item['workspace']}] {item['id']}  ({item['reason']}, {item['delivery']})  {label}"
+        )
+    return "\n".join(lines)
+
+
 def ritual_text(view) -> str:
     kind = view["ritual"]
     if kind == "opening":

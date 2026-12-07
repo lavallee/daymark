@@ -4,6 +4,11 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+- Add S1–S2 rituals (`daymark ritual opening|close|maintenance`),
+  `propose_suggestions`, goal bottlenecks (`set_bottleneck`), and citable
+  `evidence_refs` on condition assessments.
+- Add cross-workspace unified inbox (`daymark inbox --all-workspaces`) with
+  explicit reasons and velocity/selective push classification.
 - Add typed asks (`--kind`, `--intent`, `--end-state`, `--grant-scope`),
   visible/revocable standing grants (`daymark grant add|list|revoke` and
   `answer --make-standing`, creatable by both people and agents), `propose_only`
