@@ -2,7 +2,7 @@
 
 Changes are recorded here using semantic versions. Until 1.0, review release notes carefully before upgrading an embedded application or stored database.
 
-## [Unreleased]
+## [0.8.3] - 2026-12-06
 
 - Show ready person-move tasks for their assignee or project lead in the inbox
   and digest, with stable inbox keys.
