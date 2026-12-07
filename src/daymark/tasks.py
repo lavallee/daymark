@@ -990,21 +990,63 @@ class Tasks:
             if retry or error["code"] != "conflict" or attempt == 3 or not changed:
                 raise DomainError(error["code"], error["message"], error["details"])
 
-    def ask(self, id, question, *, to, options=(), recommend=None, op=None):
+    def ask(
+        self,
+        id,
+        question,
+        *,
+        to,
+        options=(),
+        recommend=None,
+        kind=None,
+        intent=None,
+        end_state=None,
+        grant_scope=None,
+        op=None,
+    ):
         """Put a question to a person or another actor and hand the task to them.
 
         The question joins the notes, the task becomes theirs to answer
         (``next_move`` answer) and the asker's claim is given back, so the task
-        shows in the decision queue instead of hiding behind a lease.
+        shows in the decision queue instead of hiding behind a lease. When
+        ``grant_scope`` matches an active standing grant, the ask is auto-approved
+        with an audit note instead of blocking.
         """
-        text, to, options = coordination.clean_question(question, to, options, recommend)
+        text, to, options = coordination.clean_question(
+            question,
+            to,
+            options,
+            recommend,
+            response_kind=kind,
+            intent=intent,
+            end_state=end_state,
+            grant_scope=grant_scope,
+        )
         # Absorb registered actor aliases (e.g. coordination-lead -> coordination) while
         # keeping free-text names working when no directory entry exists.
         canonical_to, _names, actor_entity = self._actor_names(to)
         if actor_entity and actor_entity["kind"] == "actor":
             to = canonical_to
-        request = {"ask": text, "to": to, "options": options, "recommend": recommend, "id": id}
         base, me = self._op_id(op), self._me()
+        asker = me or self.actor
+        if grant_scope and hasattr(self.engine, "matching_grant"):
+            grant = self.engine.matching_grant(
+                *self._ws, scope=grant_scope, grantee=asker, response_kind=kind, now=self.now()
+            )
+            if grant:
+                updated = self.note(
+                    id,
+                    f"Auto-approved under standing grant {grant['id']} (scope={grant['scope']}, granted_by={grant['granted_by']}): {text}",
+                    op=base,
+                )
+                return {**updated, "auto_approved_by": grant["id"]}
+        request = {
+            "ask": text, "to": to, "options": options, "recommend": recommend, "id": id,
+            **({"kind": kind} if kind else {}),
+            **({"intent": intent} if intent else {}),
+            **({"end_state": end_state} if end_state else {}),
+            **({"grant_scope": grant_scope} if grant_scope else {}),
+        }
 
         def build(current):
             if current["kind"] != "task" or current["archived"] or current["status"] != "open":
@@ -1020,8 +1062,12 @@ class Tasks:
                 raise DomainError("conflict", "Task is claimed by another owner")
             record = {
                 "id": uuid.uuid5(uuid.NAMESPACE_URL, "daymark:question:" + base).hex[:12],
-                "text": text, "to": to, "by": me or self.actor, "options": options,
+                "text": text, "to": to, "by": asker, "options": options,
                 "recommend": recommend, "resume": {"next_move": current["next_move"]},
+                **({"response_kind": kind} if kind else {}),
+                **({"intent": intent.strip()} if intent else {}),
+                **({"end_state": end_state.strip()} if end_state else {}),
+                **({"grant_scope": grant_scope.strip()} if grant_scope else {}),
             }
             steps = [("note", {"text": coordination.question_note(record), "author": self.actor})]
             if live:
@@ -1034,11 +1080,24 @@ class Tasks:
 
         return self._sequence(id, base, request, build, replay=op is not None)
 
-    def answer(self, id, text=None, *, choice=None, heard_from=None, question_key=None, op=None):
+    def answer(
+        self,
+        id,
+        text=None,
+        *,
+        choice=None,
+        heard_from=None,
+        question_key=None,
+        make_standing=False,
+        grant_scope=None,
+        grant_rationale=None,
+        op=None,
+    ):
         """Answer the open question on a task and return it to whoever moves next.
 
         The actor who asked may only relay an answer it was given elsewhere,
         naming who gave it (``heard_from``). The record then says it was relayed.
+        When ``make_standing=True``, also records a visible, revocable standing grant.
         """
         if heard_from is not None and (not isinstance(heard_from, str) or not 1 <= len(heard_from.strip()) <= 200):
             raise DomainError("invalid", "Name who gave the answer, in 1 to 200 characters")
@@ -1048,11 +1107,13 @@ class Tasks:
                 raise DomainError("invalid", "Use the question key from the inbox")
             request["question_key"] = question_key
         base, me = self._op_id(op), self._me()
+        captured_question = {}
 
         def build(current):
             question = coordination.open_question(current)
             if not question:
                 raise DomainError("conflict", "This task has no unanswered question")
+            captured_question.update(question)
             if question_key is not None and question_key != coordination.inbox_question_key(self.workspace, id, question):
                 raise DomainError("conflict", "The open question changed. Read the current question before answering.")
             if me is not None and question.get("by") == me and not heard_from:
@@ -1079,7 +1140,108 @@ class Tasks:
                 }),
             ]
 
-        return self._sequence(id, base, request, build, replay=op is not None)
+        result = self._sequence(id, base, request, build, replay=op is not None)
+        if make_standing and hasattr(self.engine, "create_grant"):
+            scope = grant_scope or captured_question.get("grant_scope")
+            if not scope:
+                raise DomainError("invalid", "Making a standing grant requires a grant_scope")
+            grant = self.engine.create_grant(
+                *self._ws,
+                scope=scope,
+                grantee=captured_question.get("by") or "*",
+                response_kind=captured_question.get("response_kind"),
+                granted_by=heard_from.strip() if heard_from else me or self.actor,
+                rationale=grant_rationale or f"Standing grant from answer on {id}",
+                now=self.now(),
+            )
+            return {**result, "standing_grant": grant}
+        return result
+
+    def grant_add(self, scope, *, grantee="*", kind=None, rationale=None, expires_at=None, id=None):
+        """Create a visible, scoped, revocable standing grant (both people and agents may create)."""
+        exp = None
+        if expires_at:
+            parsed = parse_when(expires_at, self.timezone, self._now)
+            exp = parsed.get("at") or f"{parsed['date']}T23:59:59+00:00"
+        return self.engine.create_grant(
+            *self._ws,
+            scope=scope,
+            grantee=grantee,
+            response_kind=kind,
+            granted_by=self._me() or self.actor,
+            rationale=rationale,
+            expires_at=exp,
+            id=id,
+            now=self.now(),
+        )
+
+    def grant_revoke(self, grant_id):
+        """Revoke a standing grant while retaining its audit record."""
+        return self.engine.revoke_grant(
+            *self._ws, grant_id, revoked_by=self._me() or self.actor, now=self.now()
+        )
+
+    def grants(self, *, include_revoked=False):
+        """List standing grants in this workspace."""
+        return self.engine.list_grants(*self._ws, include_revoked=include_revoked, now=self.now())
+
+    def propose_only(self):
+        """List actors restricted to creating proposed tasks in this workspace."""
+        return self.engine.propose_only_actors(*self._ws)
+
+    def set_propose_only(self, actors):
+        """Restrict named actors to proposing tasks rather than creating open tasks directly."""
+        return self.engine.set_propose_only(*self._ws, list(actors))
+
+    def prepare(self, anchor_id, steps, *, op=None):
+        """Generate backward-dated preparation tasks as proposals from a dated anchor (K5).
+
+        Each step is either ``"Title:Nd"`` (e.g. ``"Book van:21d"``) or a dict with
+        ``title``, ``lead_days`` (non-negative int), and optional ``minutes``, ``assignee``.
+        """
+        from datetime import date as Date
+        from datetime import timedelta
+
+        anchor = self.engine.get(*self._ws, anchor_id)
+        temporal = anchor.get("deadline") or anchor.get("planned") or anchor.get("latest_target")
+        if not temporal:
+            raise DomainError("invalid", "Anchor needs a deadline, planned date, or target date")
+        anchor_date = Date.fromisoformat(temporal["date"] if temporal.get("date") else temporal["at"][:10])
+        if not steps:
+            raise DomainError("invalid", "Provide at least one preparation step")
+        created = []
+        base = self._op_id(op) if op else None
+        for idx, raw in enumerate(steps, start=1):
+            if isinstance(raw, str):
+                title, sep, lead = raw.rpartition(":")
+                if not sep or not title.strip() or not lead.strip().lower().endswith("d"):
+                    raise DomainError("invalid", 'Step format is "Title:Nd", such as "Book van:21d"')
+                try:
+                    lead_days = int(lead.strip()[:-1])
+                except ValueError:
+                    raise DomainError("invalid", "Lead days must be a whole number followed by d") from None
+                extra = {}
+            elif isinstance(raw, dict):
+                title = (raw.get("title") or "").strip()
+                lead_days = raw.get("lead_days")
+                extra = {k: v for k, v in raw.items() if k in {"minutes", "assignee", "delegate", "scope", "priority"}}
+            else:
+                raise DomainError("invalid", "Each step must be 'Title:Nd' or a dict")
+            if not title or type(lead_days) is not int or not 0 <= lead_days <= 3650:
+                raise DomainError("invalid", "Each step needs a title and lead_days between 0 and 3650")
+            plan_date = (anchor_date - timedelta(days=lead_days)).isoformat()
+            item = self.propose(
+                title.strip(),
+                project=anchor.get("project_id"),
+                milestone=anchor["id"] if anchor.get("milestone") else anchor.get("milestone_id"),
+                plan=plan_date,
+                description=f"Preparation ({lead_days}d before {anchor['id']}: {anchor['title']})",
+                source=f"daymark:prepare:{anchor['id']}:{idx}",
+                op=f"{base}:{idx}" if base else None,
+                **extra,
+            )
+            created.append(item)
+        return created
 
     def followup(self, id, text, *, after, for_=None, op=None):
         """Leave a task for an agent to pick up after an interval, about ``id``.
@@ -1209,7 +1371,12 @@ class Tasks:
             "to_answer": [{**{k: x[k] for k in ("id", "title", "version")},
                            "key": coordination.inbox_question_key(self.workspace, x["id"], asked(x)),
                            "question": asked(x)["text"], "options": asked(x).get("options", []),
-                           "from": asked(x).get("by")} for x in to_answer],
+                           "from": asked(x).get("by"),
+                           **({"response_kind": asked(x)["response_kind"]} if asked(x).get("response_kind") else {}),
+                           **({"intent": asked(x)["intent"]} if asked(x).get("intent") else {}),
+                           **({"end_state": asked(x)["end_state"]} if asked(x).get("end_state") else {}),
+                           **({"grant_scope": asked(x)["grant_scope"]} if asked(x).get("grant_scope") else {})}
+                          for x in to_answer],
             "to_do": [{**task, "key": f"t:{self.workspace}:{task['id']}"}
                       for task in lean(self._inbox_to_do(name, now, {x["id"] for x in to_answer}, actor_entity=actor_entity))],
             "answered": [{**{k: x[k] for k in ("id", "title", "version")},

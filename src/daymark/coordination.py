@@ -23,6 +23,7 @@ INTERVAL_FORMS = (
 _INTERVAL = re.compile(r"([1-9][0-9]{0,5})(min|h|d)")
 _UNITS = {"min": 60, "h": 3600, "d": 86400}
 MAX_OPTIONS = 6
+RESPONSE_KINDS = ("decide", "approve", "do", "credential", "review", "set", "session", "fyi")
 
 
 def interval(text) -> timedelta:
@@ -34,7 +35,17 @@ def interval(text) -> timedelta:
     return timedelta(seconds=seconds)
 
 
-def clean_question(text, to, options, recommend):
+def clean_question(
+    text,
+    to,
+    options,
+    recommend,
+    *,
+    response_kind=None,
+    intent=None,
+    end_state=None,
+    grant_scope=None,
+):
     """Validate a question before any write and return its stored form."""
     if not isinstance(text, str) or not text.strip() or len(text) > 2000:
         raise DomainError("invalid", "A question is 1 to 2,000 characters")
@@ -49,11 +60,28 @@ def clean_question(text, to, options, recommend):
         raise DomainError("invalid", "Options must differ from one another")
     if recommend is not None and (type(recommend) is not int or not 1 <= recommend <= len(options)):
         raise DomainError("invalid", "The recommended option is its number in the list, from 1")
+    if response_kind is not None and response_kind not in RESPONSE_KINDS:
+        raise DomainError(
+            "invalid",
+            f"response_kind must be one of: {', '.join(RESPONSE_KINDS)}",
+        )
+    for label, val in (("intent", intent), ("end_state", end_state)):
+        if val is not None and (not isinstance(val, str) or not val.strip() or len(val) > 1000):
+            raise DomainError("invalid", f"{label} must be 1 to 1,000 characters")
+    if grant_scope is not None and (
+        not isinstance(grant_scope, str) or not grant_scope.strip() or len(grant_scope) > 200
+    ):
+        raise DomainError("invalid", "grant_scope must be 1 to 200 characters")
     return text.strip(), to.strip(), options
 
 
 def question_note(question) -> str:
-    lines = [f"Question for {question['to']}: {question['text']}"]
+    kind = f" [{question['response_kind']}]" if question.get("response_kind") else ""
+    lines = [f"Question for {question['to']}{kind}: {question['text']}"]
+    if question.get("intent"):
+        lines.append(f"Intent: {question['intent']}")
+    if question.get("end_state"):
+        lines.append(f"Done when: {question['end_state']}")
     for number, option in enumerate(question["options"], 1):
         mark = " (recommended)" if question.get("recommend") == number else ""
         lines.append(f"{number}. {option}{mark}")

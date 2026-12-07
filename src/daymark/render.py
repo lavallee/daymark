@@ -890,6 +890,19 @@ def actors_text(items) -> str:
     return "\n".join(lines)
 
 
+def grants_text(items) -> str:
+    if not items:
+        return "No standing grants."
+    lines = []
+    for g in items:
+        state = "active" if g.get("active") and not g.get("expired") else ("expired" if g.get("expired") else "revoked")
+        kind = f" kind={g['response_kind']}" if g.get("response_kind") else ""
+        lines.append(
+            f"{g['id']}  {g['scope']}  for={g['grantee']}{kind}  by={g['granted_by']}  [{state}]"
+        )
+    return "\n".join(lines)
+
+
 def day_text(view) -> str:
     head = [f"Day {view['date']}"]
     if view["capacity_minutes"] is not None:
@@ -1242,7 +1255,9 @@ Commands (add --json to any for structured output)
   daymark --as WORKER take [--project ID] [--scope NAME] [--context ID]   claim a delegated ready task
   daymark claim ID / release ID [--note TEXT] [--if-version N]   take work or hand it back
   daymark note ID "text"            progress or context for the next session
-  daymark ask ID "question" --to WHO [--option TEXT ...] [--recommend N]
+  daymark ask ID "question" --to WHO [--kind decide|approve|do|credential|review|set|session|fyi] [--grant-scope S]
+  daymark grant add --scope S [--for WHO] / grant list / grant revoke ID
+  daymark prepare ANCHOR_ID --step "Title:Nd"   backward-dated preparation proposals
                                     hand a decision to someone; it joins their `ready --move answer`
   daymark answer ID ["text"] [--choice N] [--heard-from WHO] [--if-question KEY]
                                     answer it; the task returns to whoever moves next.

@@ -211,6 +211,8 @@ daymark propose "Check the smoke alarms" --plan +2w --source mail:message:42
 | `done ID [--note T] [--actual-minutes N]` | Complete, optionally recording actual duration beside the estimate. A repeating task creates its next round when the rule supplies one. Its event in `activity` gives the actual ID, including when a usual round name was already in use. |
 | `park ID [--note T]` / `nudge ID [--next D] [--note T]` | Shelve an open or waiting task (`status=parked`; restore with `resume`), or record a follow-up nudge (`nudge_count`, `next_nudge`) on a waiting task. |
 | `day [DATE] [--capacity MIN] [--task ID ...]` | Show or update a day record (`day-YYYY-MM-DD`) holding daily capacity, planned tasks, computed planned/actual minutes, and daily notes. |
+| `grant add --scope S [--for WHO] [--kind K]` / `grant list` / `grant revoke ID` | Create, inspect, or revoke visible standing grants (creatable by people or agents). Matching `ask --grant-scope S` calls auto-approve with an audit note instead of blocking. |
+| `prepare ANCHOR_ID --step "Title:Nd" ...` | Generate backward-dated preparation tasks as `proposed` items anchored to a dated task or milestone. |
 | `skip ID` | Pass over one visible open or waiting round of a recurring task. Use `cancel ID` to retire a one-off task. |
 | `wait ID --on WHO [--until D]` / `resume ID` | Park on a person or event. `resume` makes the task actionable now, lifting a start date that is still ahead. |
 | `defer ID D` | Hide until a date. The deadline does not move. |

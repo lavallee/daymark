@@ -4,6 +4,10 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+- Add typed asks (`--kind`, `--intent`, `--end-state`, `--grant-scope`),
+  visible/revocable standing grants (`daymark grant add|list|revoke` and
+  `answer --make-standing`, creatable by both people and agents), `propose_only`
+  actor policy, and K5 backward lead-time preparation proposals (`daymark prepare`).
 - Pay down K1–K3 kernel debt: declarative per-kind field shapes (`KIND_FIELDS`
   and `REMINDER_DELIVERY_FIELDS`), built-in `pressure` rank strategy, and
   workspace-level typed fields (`workspace_fields` / `set_workspace_fields`) for

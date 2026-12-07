@@ -54,7 +54,7 @@ SIMPLE = {
     "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim", "take", "release", "note", "wait",
     "ask", "answer", "watch", "followup", "inbox", "digest", "seen",
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
-    "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "plan", "move", "changes", "goal", "goals",
+    "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "plan", "move", "changes", "goal", "goals",
     "tree", "advise", "profile", "strategies", "condition", "assess", "explore",
 }  # fmt: skip
 
@@ -331,12 +331,38 @@ def _simple_commands(sub) -> None:
     ask.add_argument("--to", required=True, metavar="WHO", help="Who should answer")
     ask.add_argument("--option", action="append", default=[], metavar="TEXT", help="A choice to offer (repeat, up to 6)")
     ask.add_argument("--recommend", type=int, metavar="N", help="Number of the option you recommend")
+    ask.add_argument(
+        "--kind", dest="response_kind",
+        choices=["decide", "approve", "do", "credential", "review", "set", "session", "fyi"],
+        help="Declared response kind for this ask",
+    )
+    ask.add_argument("--intent", help="Why this ask matters")
+    ask.add_argument("--end-state", help="What done looks like")
+    ask.add_argument("--grant-scope", help="Standing grant scope that can auto-approve this ask")
     answer = add("answer", "Answer the open question on a task", writes=True)
     answer.add_argument("id")
     answer.add_argument("text", nargs="?")
     answer.add_argument("--if-question", metavar="KEY", help="Match the exact question from the inbox")
     answer.add_argument("--choice", type=int, metavar="N", help="Number of the chosen option")
     answer.add_argument("--heard-from", metavar="WHO", help="Relay an answer this person gave somewhere else")
+    answer.add_argument("--make-standing", action="store_true", help="Also create a standing grant from this answer")
+    answer.add_argument("--grant-scope", help="Scope for the standing grant (defaults to the ask's grant_scope)")
+    grant_cmd = sub.add_parser("grant", help="Create, list, or revoke standing grants")
+    grant_actions = grant_cmd.add_subparsers(dest="action", required=True)
+    grant_add = grant_actions.add_parser("add", help="Create a standing grant", parents=[common, write])
+    grant_add.add_argument("--scope", required=True, help="Action or decision scope covered")
+    grant_add.add_argument("--for", dest="grantee", default="*", help="Actor granted authority (default: *)")
+    grant_add.add_argument("--kind", dest="response_kind", choices=["decide", "approve", "do", "credential", "review", "set", "session", "fyi"])
+    grant_add.add_argument("--rationale", help="Why this standing grant exists")
+    grant_add.add_argument("--expires", dest="expires_at", metavar="D", help="Optional expiry date")
+    grant_add.add_argument("--id", help="Optional grant ID")
+    grant_list = grant_actions.add_parser("list", help="List standing grants", parents=[common])
+    grant_list.add_argument("--all", dest="include_revoked", action="store_true", help="Include revoked and expired grants")
+    grant_revoke = grant_actions.add_parser("revoke", help="Revoke a standing grant", parents=[common, write])
+    grant_revoke.add_argument("grant_id")
+    prep = add("prepare", "Generate backward-dated preparation proposals from a dated anchor", writes=True)
+    prep.add_argument("anchor_id")
+    prep.add_argument("--step", action="append", required=True, metavar="TITLE:Nd", help='e.g. "Book van:21d" (repeatable)')
     followup = add("followup", "Leave a task for an agent to find after an interval", writes=True)
     followup.add_argument("id")
     followup.add_argument("text")
@@ -961,9 +987,27 @@ def _simple(args, engine) -> int:
     elif name == "note":
         entity(tasks.note(args.id, args.text, op=op))
     elif name == "ask":
-        entity(tasks.ask(args.id, args.question, to=args.to, options=args.option, recommend=args.recommend, op=op))
+        entity(tasks.ask(args.id, args.question, to=args.to, options=args.option,
+                         recommend=args.recommend, kind=args.response_kind, intent=args.intent,
+                         end_state=args.end_state, grant_scope=args.grant_scope, op=op))
     elif name == "answer":
-        entity(tasks.answer(args.id, args.text, choice=args.choice, heard_from=args.heard_from, question_key=args.if_question, op=op))
+        entity(tasks.answer(args.id, args.text, choice=args.choice, heard_from=args.heard_from,
+                            question_key=args.if_question, make_standing=args.make_standing,
+                            grant_scope=args.grant_scope, op=op))
+    elif name == "grant":
+        if args.action == "add":
+            g = tasks.grant_add(args.scope, grantee=args.grantee, kind=args.response_kind,
+                                rationale=args.rationale, expires_at=args.expires_at, id=args.id)
+            out(g, render.grants_text([g]))
+        elif args.action == "revoke":
+            g = tasks.grant_revoke(args.grant_id)
+            out(g, render.grants_text([g]))
+        else:
+            gs = tasks.grants(include_revoked=args.include_revoked)
+            out(gs, render.grants_text(gs))
+    elif name == "prepare":
+        items = tasks.prepare(args.anchor_id, args.step, op=op)
+        out([render.compact(x) for x in items], render.listing(items, now, "No proposals created."))
     elif name == "followup":
         entity(tasks.followup(args.id, args.text, after=args.after, for_=args.for_, op=op))
     elif name == "inbox":

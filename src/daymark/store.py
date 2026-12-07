@@ -1216,6 +1216,16 @@ class Store:
             if raw.get("workspace", workspace) != workspace or raw.get("version", 1) != 1:
                 invalid("Invalid creation identity or version")
             raw.update(workspace=workspace, version=1)
+            if (
+                raw.get("kind") == "task"
+                and raw.get("status", "open") != "proposed"
+                and self._actor
+                and self._actor in self._propose_only_locked(workspace)
+            ):
+                raise DomainError(
+                    "forbidden",
+                    f"Actor {self._actor} may only propose tasks in this workspace",
+                )
             raw.setdefault("id", uuid.uuid4().hex)
             if self.db.execute(
                 "SELECT 1 FROM daymark_entities WHERE workspace=? AND id=?",
@@ -1616,6 +1626,143 @@ class Store:
                 or milestone["project_id"] != raw.get("project_id")
             ):
                 invalid("A task belongs to a milestone task in its own project")
+
+    def _propose_only_locked(self, workspace):
+        if not self._has_schema("daymark_scheduler"):
+            return []
+        row = self.db.execute(
+            "SELECT value FROM daymark_scheduler WHERE key=?",
+            (f"propose_only:{workspace}",),
+        ).fetchone()
+        return json.loads(row[0]) if row else []
+
+    def propose_only_actors(self, workspace):
+        """Actors in this workspace restricted to creating proposed tasks rather than open tasks."""
+        with self._lock:
+            if not self._has_schema():
+                return []
+            self._refuse_stale()
+            return self._propose_only_locked(workspace)
+
+    def set_propose_only(self, workspace, actors):
+        """Set which actors may only propose tasks (empty list lifts the restriction)."""
+        if (
+            not isinstance(workspace, str)
+            or not 1 <= len(workspace) <= 128
+            or not isinstance(actors, list)
+            or len(actors) > 100
+            or any(not isinstance(x, str) or not 1 <= len(x.strip()) <= 200 for x in actors)
+        ):
+            invalid("Propose-only actors must be a list of at most 100 actor names")
+        cleaned = sorted({x.strip() for x in actors})
+        with self._transaction(write=True):
+            self.db.execute(
+                "INSERT INTO daymark_scheduler VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (f"propose_only:{workspace}", canonical(cleaned)),
+            )
+            return cleaned
+
+    def create_grant(
+        self,
+        workspace,
+        *,
+        scope,
+        grantee="*",
+        response_kind=None,
+        granted_by=None,
+        rationale=None,
+        expires_at=None,
+        id=None,
+        now=None,
+    ):
+        """Create a visible, scoped, revocable standing grant (both people and agents may create)."""
+        from .coordination import RESPONSE_KINDS
+
+        if not isinstance(workspace, str) or not 1 <= len(workspace) <= 128:
+            invalid("Workspace required")
+        if not isinstance(scope, str) or not 1 <= len(scope.strip()) <= 200:
+            invalid("Grant scope must be 1 to 200 characters")
+        if not isinstance(grantee, str) or not 1 <= len(grantee.strip()) <= 200:
+            invalid("Grant grantee must be 1 to 200 characters (or '*')")
+        if response_kind is not None and response_kind not in RESPONSE_KINDS:
+            invalid(f"response_kind must be one of: {', '.join(RESPONSE_KINDS)}")
+        if rationale is not None and (not isinstance(rationale, str) or len(rationale) > 1000):
+            invalid("Grant rationale must be at most 1,000 characters")
+        exp = normalize_now(expires_at).isoformat() if expires_at else None
+        grant_id = id or f"gr-{uuid.uuid4().hex[:8]}"
+        stamp = normalize_now(now).isoformat()
+        record = {
+            "id": grant_id,
+            "workspace": workspace,
+            "scope": scope.strip(),
+            "grantee": grantee.strip(),
+            "response_kind": response_kind,
+            "granted_by": granted_by or "unknown",
+            "rationale": rationale.strip() if isinstance(rationale, str) and rationale.strip() else None,
+            "created_at": stamp,
+            "expires_at": exp,
+            "active": True,
+            "revoked_at": None,
+            "revoked_by": None,
+        }
+        with self._transaction(write=True):
+            self.db.execute(
+                "INSERT INTO daymark_scheduler VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (f"grant:{workspace}:{grant_id}", canonical(record)),
+            )
+            return record
+
+    def revoke_grant(self, workspace, grant_id, *, revoked_by=None, now=None):
+        """Revoke an existing standing grant while preserving its audit trail."""
+        key = f"grant:{workspace}:{grant_id}"
+        with self._transaction(write=True):
+            row = self.db.execute("SELECT value FROM daymark_scheduler WHERE key=?", (key,)).fetchone()
+            if not row:
+                raise DomainError("not_found", f"Grant not found: {grant_id}")
+            record = json.loads(row[0])
+            record["active"] = False
+            record["revoked_at"] = normalize_now(now).isoformat()
+            record["revoked_by"] = revoked_by or "unknown"
+            self.db.execute("UPDATE daymark_scheduler SET value=? WHERE key=?", (canonical(record), key))
+            return record
+
+    def list_grants(self, workspace, *, include_revoked=False, now=None):
+        """List standing grants in this workspace."""
+        ref_now = normalize_now(now)
+        prefix = f"grant:{workspace}:"
+        with self._lock:
+            if not self._has_schema("daymark_scheduler"):
+                return []
+            self._refuse_stale()
+            rows = self.db.execute(
+                "SELECT value FROM daymark_scheduler WHERE key LIKE ? ORDER BY key",
+                (prefix + "%",),
+            ).fetchall()
+            out = []
+            for (raw,) in rows:
+                item = json.loads(raw)
+                expired = bool(item.get("expires_at") and normalize_now(item["expires_at"]) <= ref_now)
+                if not include_revoked and (not item.get("active") or expired):
+                    continue
+                out.append({**item, "expired": expired})
+            return out
+
+    def matching_grant(self, workspace, *, scope, grantee=None, response_kind=None, now=None):
+        """Return the first active, non-expired standing grant covering this scope/grantee/kind."""
+        if not scope:
+            return None
+        wanted_scope = scope.strip()
+        for grant in self.list_grants(workspace, include_revoked=False, now=now):
+            if grant["scope"] != wanted_scope:
+                continue
+            if grant["grantee"] != "*" and grantee is not None and grant["grantee"] != grantee:
+                continue
+            if grant["response_kind"] is not None and grant["response_kind"] != response_kind:
+                continue
+            return grant
+        return None
 
     def _workspace_fields_locked(self, workspace):
         if not self._has_schema("daymark_scheduler"):
