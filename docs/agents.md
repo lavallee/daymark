@@ -215,6 +215,9 @@ daymark propose "Check the smoke alarms" --plan +2w --source mail:message:42
 | `prepare ANCHOR_ID --step "Title:Nd" ...` | Generate backward-dated preparation tasks as `proposed` items anchored to a dated task or milestone. |
 | `overlay set ID [--plan D] [--focus N]` / `overlay list` / `overlay clear ID` | Keep a private per-actor planning overlay over a shared task without altering shared dates or focus. |
 | `project share P --actor WHO --role owner\|editor\|viewer` / `sync pull\|push` | Set optional per-project member roles, or export/apply conflict-aware incremental sync bundles across machines. |
+| `intake "T" --project P [--type feature\|bug\|perf\|pitch\|research] [--impact ...] [--area A] [--source S]` | Capture a product feature, bug, performance idea, pitch, or research item straight into the project's parked `triage` stage without cluttering `ready` or `Today`. |
+| `triage ID --accept [--stage S] [--horizon now\|next\|later] [--appetite small\|medium\|big] \| --icebox \| --dismiss \| --duplicate-of OTHER` | Disposition a triaged item into the roadmap/backlog, active cycle, icebox, or drop/duplicate with a note. |
+| `roadmap P` | Product roadmap view: triage queue, Now/Next/Later/Icebox/Shipped horizons, initiatives, releases, and health counts. |
 | `skip ID` | Pass over one visible open or waiting round of a recurring task. Use `cancel ID` to retire a one-off task. |
 | `wait ID --on WHO [--until D]` / `resume ID` | Park on a person or event. `resume` makes the task actionable now, lifting a start date that is still ahead. |
 | `defer ID D` | Hide until a date. The deadline does not move. |

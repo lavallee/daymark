@@ -55,6 +55,7 @@ SIMPLE = {
     "ask", "answer", "watch", "followup", "inbox", "digest", "seen",
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
     "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "ritual", "overlay", "sync", "plan", "move", "changes", "goal", "goals",
+    "intake", "triage", "roadmap",
     "tree", "advise", "profile", "strategies", "condition", "assess", "explore",
 }  # fmt: skip
 
@@ -575,6 +576,35 @@ def _simple_commands(sub) -> None:
     changes = add("changes", "Whether a project changed after an event cursor")
     changes.add_argument("project")
     changes.add_argument("--after", type=int, required=True, metavar="CURSOR")
+    intake = add("intake", "Capture a feature, bug, perf idea or pitch into a product's triage queue", writes=True)
+    intake.add_argument("title")
+    intake.add_argument("--project", required=True, metavar="P")
+    intake.add_argument("--type", default="feature", metavar="T", help="feature, bug, perf, pitch, research")
+    intake.add_argument("--impact", choices=("low", "medium", "high", "critical"))
+    intake.add_argument("--appetite", choices=("small", "medium", "big"))
+    intake.add_argument("--horizon", choices=("now", "next", "later", "icebox"))
+    intake.add_argument("--area", metavar="NAME")
+    intake.add_argument("--source", metavar="TEXT")
+    intake.add_argument("--priority", type=int, choices=(0, 1, 2, 3, 4), default=0)
+    intake.add_argument("-d", "--description")
+    intake.add_argument("--active", action="store_true", help="Place directly in ready/open instead of parked triage")
+    triage = add("triage", "Disposition a triaged product item (accept, move stage, icebox or dismiss)", writes=True)
+    triage.add_argument("id")
+    triage.add_argument("--accept", action="store_true", help="Accept out of triage into backlog (or --stage)")
+    triage.add_argument("--stage", metavar="S")
+    triage.add_argument("--icebox", action="store_true", help="Park in icebox")
+    triage.add_argument("--dismiss", action="store_true", help="Drop/cancel the item")
+    triage.add_argument("--duplicate-of", metavar="ID", help="Mark as duplicate of another item and cancel")
+    triage.add_argument("--horizon", choices=("now", "next", "later", "icebox"))
+    triage.add_argument("--appetite", choices=("small", "medium", "big"))
+    triage.add_argument("--impact", choices=("low", "medium", "high", "critical"))
+    triage.add_argument("--area", metavar="NAME")
+    triage.add_argument("--milestone", metavar="ID")
+    triage.add_argument("--parent", metavar="ID")
+    triage.add_argument("--priority", type=int, choices=(0, 1, 2, 3, 4))
+    triage.add_argument("--note", metavar="TEXT")
+    roadmap = add("roadmap", "Product roadmap view: triage queue, Now/Next/Later horizons, initiatives and releases")
+    roadmap.add_argument("project")
     condition = add("condition", "Record what must be true for a goal to be reached", writes=True)
     condition.add_argument("statement")
     condition.add_argument("--goal", required=True, metavar="ID")
@@ -1142,6 +1172,42 @@ def _simple(args, engine) -> int:
             bundle = json.loads(Path(args.file).read_text())
             res = tasks.sync_push(bundle)
             out(res, f"Sync push: {len(res['applied'])} applied, {len(res['unchanged'])} unchanged, {len(res['conflicts'])} conflicts (head {res['head']})")
+    elif name == "intake":
+        entity(tasks.intake(
+            args.title,
+            args.project,
+            type=args.type,
+            impact=args.impact,
+            appetite=args.appetite,
+            horizon=args.horizon,
+            area=args.area,
+            source=args.source,
+            priority=args.priority,
+            description=args.description,
+            active=args.active,
+            op=op,
+        ))
+    elif name == "triage":
+        entity(tasks.triage(
+            args.id,
+            accept=args.accept,
+            stage=args.stage,
+            icebox=args.icebox,
+            dismiss=args.dismiss,
+            duplicate_of=args.duplicate_of,
+            horizon=args.horizon,
+            appetite=args.appetite,
+            impact=args.impact,
+            area=args.area,
+            milestone=args.milestone,
+            parent=args.parent,
+            priority=args.priority,
+            note=args.note,
+            op=op,
+        ))
+    elif name == "roadmap":
+        data = tasks.roadmap(args.project)
+        out(data, render.roadmap_text(data))
     elif name == "actor":
         if args.action == "add":
             entity(tasks.actor_add(

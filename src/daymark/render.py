@@ -1211,6 +1211,45 @@ def goals_text(view: dict) -> str:
     return "\n".join(out) if out else "No goals."
 
 
+def roadmap_text(data: dict) -> str:
+    """Concise text rendering of a product roadmap: health, triage queue, releases, initiatives, horizons."""
+    proj = data["project"]
+    h = data["health"]
+    lines = [
+        f"{proj['id']}  {proj['title']}  (product roadmap · {h['percent_done']}% done)",
+        (
+            f"  triage: {h['triage_count']}  now: {h['now_count']}  next: {h['next_count']}  "
+            f"later: {h['later_count']}  icebox: {h['icebox_count']}  shipped: {h['shipped_count']}  "
+            f"bugs: {h['open_bugs']}  perf: {h['perf_items']}"
+        ),
+    ]
+    if data["releases"]:
+        lines.append("Releases:")
+        for rel in data["releases"]:
+            when = f" ({rel['date']})" if rel.get("date") else ""
+            lines.append(f"  {rel['id']}  {rel['title']}{when}  {rel['done']}/{rel['total']} done")
+    if data["initiatives"]:
+        lines.append("Initiatives:")
+        for init in data["initiatives"]:
+            tag = f"[{init['horizon']}] " if init.get("horizon") else ""
+            lines.append(f"  {init['id']}  {tag}{init['title']}  ({init['done']}/{init['total']} done)")
+    for lane, label in (("now", "Now"), ("next", "Next"), ("later", "Later")):
+        items = data["horizons"][lane]
+        if items:
+            lines.append(f"{label} ({len(items)}):")
+            for c in items:
+                meta = [x for x in (c.get("type"), c.get("impact"), c.get("appetite"), c.get("stage")) if x]
+                suffix = f"  [{', '.join(meta)}]" if meta else ""
+                lines.append(f"  {c['id']}  {c['title']}{suffix}")
+    if data["triage"]:
+        lines.append(f"Triage ({len(data['triage'])}):")
+        for c in data["triage"]:
+            meta = [x for x in (c.get("type"), c.get("impact"), c.get("area"), c.get("source")) if x]
+            suffix = f"  [{', '.join(meta)}]" if meta else ""
+            lines.append(f"  {c['id']}  {c['title']}{suffix}")
+    return "\n".join(lines)
+
+
 def presets_text(presets: dict) -> str:
     out = []
     for name, preset in presets.items():
@@ -1352,7 +1391,10 @@ Projects (as plain or as structured as the work needs)
   daymark add "T" --project P [--stage S] [--assignee NAME] [--milestone M]
   daymark move ID [--stage S] [--after X|--before X|--first|--last]
       a stage sets the status; done, cancel and reopen move the card too
-  daymark project add|set|stages|types|fields|config|presets   shape a project
+  daymark project add|set|stages|types|fields|config|presets   shape a project (presets: simple, kanban, milestones, epics, event, product)
+  daymark intake "T" --project P [--type feature|bug|perf|pitch|research] [--impact low|medium|high|critical] [--area A] [--source S]   park in triage out of Today
+  daymark triage ID --accept [--stage S] [--horizon now|next|later] [--appetite small|medium|big] | --icebox | --dismiss | --duplicate-of OTHER
+  daymark roadmap P   product roadmap: triage queue, Now/Next/Later horizons, initiatives and releases
   Add stages, types, fields or milestones only when the person asks for them.
 Dates D: 2030-04-03, 2030-04-03T09:00, today, tomorrow, fri, +3d, +2w, +1m ("fri 09:00").
   Repeated local time: ask which UTC offset. Skipped local time: ask for another time.

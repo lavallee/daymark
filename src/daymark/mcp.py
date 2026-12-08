@@ -83,6 +83,7 @@ TOOLS = [
                         "find",
                         "projects",
                         "plan",
+                        "roadmap",
                         "goals",
                         "goal",
                     ],
@@ -124,7 +125,7 @@ TOOLS = [
     },
     {
         "name": "daymark_add",
-        "description": "proposed:idea. assignee/delegate:actor ID/name. after:prereqs. source:sys:kind:id. " + _DATES + _DATE_FORMS + " every:day/week/month/year/weekdays/mon,thu.",
+        "description": "proposed:idea. assignee/delegate:actor. after:prereqs. source:sys:kind:id. " + _DATES + _DATE_FORMS + " every:day/week/month/year/weekdays.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -250,6 +251,7 @@ _VIEW_ARGS = {
     "show": {"id", "source", "brief", "note", "before_note", "since_version", "forecast"},
     "find": {"source", "text", "limit", "after", "kind", "status", "scope", "claimed", "archived"},
     "plan": {"id", "by"},
+    "roadmap": {"id"},
     "projects": {"scope"},
     "goal": {"id"},
 }
@@ -314,7 +316,7 @@ def _validate_arguments(name, args):
         _validate_value(key, value, schema["properties"][key])
     if name == "daymark_view":
         verb = args["view"]
-        required = ("id",) if verb in {"plan", "goal"} else ()
+        required = ("id",) if verb in {"plan", "roadmap", "goal"} else ()
         allowed = _VIEW_ARGS.get(verb, set()) | {"view", "json"}
         if verb in {"activity", "watch", "inbox"} and "after" in args:
             cursor_number(args["after"])

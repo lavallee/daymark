@@ -110,6 +110,13 @@ project already uses them, `--stage`, `--type`, `--parent`, `--milestone M` and
 not ask for. A project with `managed by` set belongs to another system: leave it
 alone.
 
+For product management (`daymark project add "Name" --preset product`): collect
+features, bugs, performance ideas, pitches, and research with
+`daymark intake "Title" --project P --type feature|bug|perf|pitch|research [--impact ...] [--area A] [--source S]`
+— items land parked in `triage` so they never clutter `ready` or `Today` until
+triaged. Manage the roadmap with `daymark roadmap P` (MCP `daymark_view` with
+`view: "roadmap"`, `id: P`) and `daymark triage ID --accept|--stage S|--icebox|--dismiss|--duplicate-of OTHER [--horizon now|next|later] [--appetite small|medium|big] [--milestone M] [--parent INIT]`.
+
 For a review-only MCP connection, launch `daymark mcp --read-only`. It
 exposes prime and view for status checks, blockers and handoffs.
 

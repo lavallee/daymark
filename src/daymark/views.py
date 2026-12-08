@@ -1733,3 +1733,159 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None):
         "unassessed": unassessed,
         "to_reassess": to_reassess,
     }
+
+
+_IMPACT_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def _roadmap_card(task: dict, parent_titles: dict[str, str], milestone_titles: dict[str, str]) -> dict:
+    values = task.get("values") or {}
+    return {
+        "id": task["id"],
+        "title": task["title"],
+        "version": task["version"],
+        "status": task["status"],
+        "stage": (task.get("plan") or {}).get("stage") or task.get("stage"),
+        "type": task.get("type"),
+        "priority": task.get("priority", 0),
+        "horizon": values.get("horizon"),
+        "appetite": values.get("appetite"),
+        "impact": values.get("impact"),
+        "area": values.get("area"),
+        "source": values.get("source"),
+        "parent_id": task.get("parent_id"),
+        "parent_title": parent_titles.get(task["parent_id"]) if task.get("parent_id") else None,
+        "milestone_id": task.get("milestone_id"),
+        "milestone_title": milestone_titles.get(task["milestone_id"]) if task.get("milestone_id") else None,
+        "description": task.get("description"),
+        "created_at": task.get("created_at"),
+    }
+
+
+def roadmap_from_plan(p: dict) -> dict:
+    """Shape a project plan into a Linear/Basecamp-style product roadmap view."""
+    project = p["project"]
+    container_types = {t["id"] for t in p.get("types", []) if t.get("container")}
+    tasks_list = p.get("tasks", [])
+    proposed_list = p.get("proposed", [])
+    all_by_id = {t["id"]: t for t in [*tasks_list, *proposed_list]}
+    raw_parents = p.get("parents") or {}
+    if isinstance(raw_parents, dict):
+        parents_iter = [
+            {"id": pid, "title": (all_by_id.get(pid) or {}).get("title", pid), **val}
+            for pid, val in raw_parents.items()
+        ]
+    else:
+        parents_iter = list(raw_parents)
+    parent_titles = {par["id"]: par["title"] for par in parents_iter}
+    milestone_titles = {m["id"]: m["title"] for m in p.get("milestones", [])}
+
+    triage_items: list[dict] = []
+    horizons: dict[str, list[dict]] = {
+        "now": [],
+        "next": [],
+        "later": [],
+        "icebox": [],
+        "shipped": [],
+        "unassigned": [],
+    }
+    open_bugs = 0
+    perf_items = 0
+    active_by_parent: dict[str, int] = {}
+
+    for t in proposed_list:
+        card = _roadmap_card(t, parent_titles, milestone_titles)
+        card["stage"] = "proposed"
+        triage_items.append(card)
+
+    for t in tasks_list:
+        if t.get("type") in container_types or t["id"] in milestone_titles or t.get("milestone"):
+            continue
+        if t["status"] == "cancelled":
+            continue
+        card = _roadmap_card(t, parent_titles, milestone_titles)
+        stage = card["stage"]
+        if t["status"] not in ("completed", "cancelled"):
+            if card["type"] == "bug":
+                open_bugs += 1
+            elif card["type"] == "perf":
+                perf_items += 1
+        if t["status"] == "open" and t.get("parent_id"):
+            active_by_parent[t["parent_id"]] = active_by_parent.get(t["parent_id"], 0) + 1
+        if t["status"] == "completed" or stage == "shipped":
+            horizons["shipped"].append(card)
+        elif stage == "triage":
+            triage_items.append(card)
+        else:
+            h = card["horizon"]
+            if h in ("now", "next", "later", "icebox"):
+                horizons[h].append(card)
+            elif stage == "icebox":
+                horizons["icebox"].append(card)
+            elif stage in ("shaping", "ready", "building", "review"):
+                horizons["now"].append(card)
+            else:
+                horizons["unassigned"].append(card)
+
+    def _sort_key(c: dict):
+        return (
+            _IMPACT_RANK.get(c.get("impact") or "", 9),
+            c["priority"] if c.get("priority") else 9,
+            c.get("created_at") or "",
+            c["id"],
+        )
+
+    triage_items.sort(key=_sort_key)
+    for key in ("now", "next", "later", "icebox", "unassigned"):
+        horizons[key].sort(key=_sort_key)
+
+    initiatives = []
+    for par in parents_iter:
+        raw = all_by_id.get(par["id"], {})
+        vals = raw.get("values") or {}
+        initiatives.append({
+            **par,
+            "horizon": vals.get("horizon"),
+            "appetite": vals.get("appetite"),
+            "impact": vals.get("impact"),
+            "area": vals.get("area"),
+            "stage": (raw.get("plan") or {}).get("stage") or raw.get("stage"),
+            "active_children": active_by_parent.get(par["id"], 0),
+        })
+
+    initiatives_without_active = sum(
+        1 for init in initiatives if init.get("done", 0) < init.get("total", 0) and init["active_children"] == 0
+    )
+
+    return {
+        "project": {
+            "id": project["id"],
+            "title": project["title"],
+            "status": project["status"],
+            "description": project.get("description"),
+        },
+        "triage": triage_items,
+        "horizons": horizons,
+        "initiatives": initiatives,
+        "releases": p.get("milestones", []),
+        "stages": p.get("stages", []),
+        "types": p.get("types", []),
+        "fields": p.get("fields", []),
+        "health": {
+            "triage_count": len(triage_items),
+            "now_count": len(horizons["now"]),
+            "next_count": len(horizons["next"]),
+            "later_count": len(horizons["later"]),
+            "icebox_count": len(horizons["icebox"]),
+            "shipped_count": len(horizons["shipped"]),
+            "open_bugs": open_bugs,
+            "perf_items": perf_items,
+            "initiatives_without_active": initiatives_without_active,
+            "percent_done": p["rollup"]["percent_done"],
+        },
+    }
+
+
+def roadmap(store, workspace, project_id, *, now=None) -> dict:
+    """Read a project's product roadmap (triage queue, Now/Next/Later horizons, initiatives, releases)."""
+    return roadmap_from_plan(plan(store, workspace, project_id, now=now))
