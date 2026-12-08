@@ -283,6 +283,51 @@ PRESETS = {
             "fields": [{"id": "cost", "label": "Cost", "type": "number"}],
         },
     },
+    "product": {
+        "description": "Product management: parked triage/backlog, shaping, initiatives, appetite and roadmap.",
+        "config": {
+            "stages": [
+                {"id": "triage", "label": "Triage", "status": "parked", "color": "orange"},
+                {"id": "backlog", "label": "Backlog", "status": "parked", "color": "grey"},
+                {"id": "shaping", "label": "Shaping", "status": "open", "color": "yellow"},
+                {"id": "ready", "label": "Ready", "status": "open", "color": "light-blue"},
+                {"id": "building", "label": "Building", "status": "open", "color": "blue"},
+                {"id": "review", "label": "Review", "status": "open", "color": "violet"},
+                {"id": "shipped", "label": "Shipped", "status": "completed", "color": "green"},
+                {"id": "icebox", "label": "Icebox", "status": "parked", "color": "grey"},
+                {"id": "dropped", "label": "Dropped", "status": "cancelled", "color": "grey"},
+            ],
+            "types": [
+                {"id": "initiative", "label": "Initiative", "color": "violet", "container": True},
+                {"id": "feature", "label": "Feature", "color": "blue"},
+                {"id": "bug", "label": "Bug", "color": "red"},
+                {"id": "perf", "label": "Performance", "color": "orange"},
+                {"id": "pitch", "label": "Pitch", "color": "yellow"},
+                {"id": "research", "label": "Research", "color": "grey"},
+            ],
+            "fields": [
+                {"id": "horizon", "label": "Horizon", "type": "option", "options": [
+                    {"id": "now", "label": "Now", "color": "blue"},
+                    {"id": "next", "label": "Next", "color": "light-blue"},
+                    {"id": "later", "label": "Later", "color": "grey"},
+                    {"id": "icebox", "label": "Icebox", "color": "grey"},
+                ]},
+                {"id": "appetite", "label": "Appetite", "type": "option", "options": [
+                    {"id": "small", "label": "Small (1-2d)", "color": "green"},
+                    {"id": "medium", "label": "Medium (1-2w)", "color": "yellow"},
+                    {"id": "big", "label": "Big (3-6w)", "color": "orange"},
+                ]},
+                {"id": "impact", "label": "Impact", "type": "option", "options": [
+                    {"id": "low", "label": "Low", "color": "grey"},
+                    {"id": "medium", "label": "Medium", "color": "light-blue"},
+                    {"id": "high", "label": "High", "color": "orange"},
+                    {"id": "critical", "label": "Critical", "color": "red"},
+                ]},
+                {"id": "area", "label": "Area", "type": "text"},
+                {"id": "source", "label": "Source", "type": "text"},
+            ],
+        },
+    },
 }  # fmt: skip
 
 CONFIG_KEYS = ("stages", "types", "fields")

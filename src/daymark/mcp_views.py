@@ -199,6 +199,10 @@ def read_view(tasks, args, *, read_only=False):
             return StructuredView(_plan_data(data, args.get("by"), now))
         return render.plan_text(data, now, by=args.get("by") or "stage")
 
+    if view == "roadmap":
+        data = tasks.roadmap(args["id"])
+        return StructuredView(data) if structured else render.roadmap_text(data)
+
     if view == "projects":
         data = tasks.projects(scope=args.get("scope"))
         if structured:

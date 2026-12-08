@@ -2,6 +2,19 @@
 
 Changes are recorded here using semantic versions. Until 1.0, review release notes carefully before upgrading an embedded application or stored database.
 
+## [0.11.0] - 2026-12-08
+
+- Add Product Management layer: `product` project preset (parked `triage`,
+  `backlog`, and `icebox` stages so collected features, bugs, perf ideas,
+  pitches and research never clutter `ready` or `Today`; active `shaping`,
+  `ready`, `building`, `review`, `shipped` flow; `initiative`, `feature`,
+  `bug`, `perf`, `pitch`, `research` types; `horizon`, `appetite`, `impact`,
+  `area`, `source` fields).
+- Add `daymark intake`, `daymark triage`, and `daymark roadmap PROJECT` CLI
+  verbs, Python API methods (`Tasks.intake`, `Tasks.triage`, `Tasks.roadmap`),
+  and MCP `daymark_view(view="roadmap", id=PROJECT)` support for agent-managed
+  product roadmaps.
+
 ## [0.10.0] - 2026-12-06
 
 - Add personal planning overlays (`daymark overlay set|list|clear`, C14),

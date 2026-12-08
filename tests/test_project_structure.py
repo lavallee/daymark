@@ -212,7 +212,7 @@ def test_values_filter_and_sum(tasks):
 
 def test_presets_write_a_starting_configuration_and_nothing_else(tasks):
     presets = tasks.presets()
-    assert set(presets) == {"simple", "kanban", "milestones", "epics", "event"}
+    assert set(presets) == {"simple", "kanban", "milestones", "epics", "event", "product"}
     assert all(len(p["description"]) < 90 for p in presets.values())
     tasks.project("Move house", id="move", preset="event")
     project = tasks.get("move")

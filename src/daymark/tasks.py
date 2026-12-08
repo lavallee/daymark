@@ -2331,3 +2331,166 @@ class Tasks:
         if brief:
             return [line_record(item) for item in items[:limit]]
         return items[:limit]
+
+    # -- product management: triage intake, disposition and roadmap
+
+    def intake(
+        self,
+        title,
+        project,
+        *,
+        type="feature",
+        impact=None,
+        area=None,
+        source=None,
+        horizon=None,
+        appetite=None,
+        priority=0,
+        description=None,
+        labels=None,
+        active=False,
+        op=None,
+    ):
+        """Capture a feature, bug, performance idea, pitch or research item into a product's triage queue.
+
+        By default, items land parked in the project's ``triage`` stage (or parked when the project
+        has no triage stage) so collecting ideas and bugs never clutters Today or ``ready``. Pass
+        ``active=True`` to place directly into ``ready``/open work.
+        """
+        proj = self.engine.get(*self._ws, project)
+        if proj["kind"] != "project":
+            raise DomainError("invalid", f"{project!r} is not a project")
+        stage_ids = {s["id"] for s in plans.stages(proj)}
+        type_ids = {t["id"] for t in proj.get("types") or []}
+        field_ids = {f["id"] for f in proj.get("fields") or []}
+
+        chosen_stage = None
+        chosen_status = "open" if active else "parked"
+        if active:
+            if "ready" in stage_ids:
+                chosen_stage = "ready"
+        elif "triage" in stage_ids:
+            chosen_stage = "triage"
+
+        values = {}
+        for key, val in (
+            ("impact", impact),
+            ("area", area),
+            ("source", source),
+            ("horizon", horizon),
+            ("appetite", appetite),
+        ):
+            if val is not None and key in field_ids:
+                values[key] = val
+
+        payload = {
+            "kind": "task",
+            "title": title,
+            "project_id": project,
+            "priority": priority,
+        }
+        if chosen_stage is not None:
+            payload["stage"] = chosen_stage
+        else:
+            payload["status"] = chosen_status
+        if type and type in type_ids:
+            payload["type"] = type
+        if values:
+            payload["values"] = values
+        if description is not None:
+            payload["description"] = description
+        if labels:
+            payload["label_ids"] = list(labels)
+        return self.engine.execute(
+            *self._ws, self._op_id(op), "create", payload, expected_version=0, **self._who
+        )
+
+    def triage(
+        self,
+        id,
+        *,
+        accept=False,
+        stage=None,
+        icebox=False,
+        dismiss=False,
+        duplicate_of=None,
+        horizon=None,
+        appetite=None,
+        impact=None,
+        area=None,
+        milestone=None,
+        parent=None,
+        priority=None,
+        note=None,
+        op=None,
+    ):
+        """Disposition a triaged product item: accept into roadmap/stage, park in icebox, or dismiss."""
+        modes = sum(bool(x) for x in (dismiss or duplicate_of, icebox, accept or stage))
+        if modes > 1:
+            raise DomainError("invalid", "Choose one disposition: accept/stage, icebox, or dismiss/duplicate_of")
+        current = self.engine.get(*self._ws, id)
+        if current["kind"] != "task":
+            raise DomainError("invalid", "Only tasks can be triaged")
+        proj = self.engine.get(*self._ws, current["project_id"]) if current.get("project_id") else None
+        stage_ids = {s["id"] for s in plans.stages(proj)} if proj else set()
+        field_ids = {f["id"] for f in (proj.get("fields") or [])} if proj else set()
+
+        fields = {}
+        values = dict(current.get("values") or {})
+        for key, val in (
+            ("horizon", horizon),
+            ("appetite", appetite),
+            ("impact", impact),
+            ("area", area),
+        ):
+            if val is not None and key in field_ids:
+                values[key] = val
+
+        reason_note = note
+        if duplicate_of:
+            dup_msg = f"Duplicate of {duplicate_of}"
+            reason_note = f"{dup_msg}. {note}" if note else dup_msg
+
+        if dismiss or duplicate_of:
+            if "dropped" in stage_ids:
+                fields["stage"] = "dropped"
+            else:
+                fields["status"] = "cancelled"
+        elif icebox:
+            if "icebox" in stage_ids:
+                fields["stage"] = "icebox"
+            else:
+                fields["status"] = "parked"
+            if "horizon" in field_ids and horizon is None:
+                values["horizon"] = "icebox"
+        else:
+            target_stage = stage
+            if target_stage is None and accept:
+                target_stage = "backlog" if "backlog" in stage_ids else None
+            if target_stage is not None:
+                fields["stage"] = target_stage
+            elif accept and current["status"] in ("parked", "proposed"):
+                fields["status"] = "open"
+
+        if values != (current.get("values") or {}):
+            fields["values"] = values
+        if milestone is not None:
+            fields["milestone_id"] = milestone
+        if parent is not None:
+            fields["parent_id"] = parent
+        if priority is not None:
+            fields["priority"] = priority
+
+        if not fields and not reason_note:
+            raise DomainError("invalid", "Nothing to update in triage")
+
+        if reason_note and fields:
+            base = self._op_id(op)
+            return self._with_note(id, "update", fields, reason_note, base, current["version"])
+        if reason_note:
+            return self.note(id, reason_note, op=op)
+        return self._act(id, "update", fields, op=op)
+
+    def roadmap(self, project):
+        """Structured product roadmap for a project: triage queue, Now/Next/Later horizons, initiatives and releases."""
+        return views.roadmap_from_plan(self.plan(project))
