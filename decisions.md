@@ -59,6 +59,13 @@ reversal. [Work and life](work-and-life.md) gives the reasoning.
 | A20 Focus | Optional `focus` rank: the person's own short list, lowest first | Leads `ready` ahead of every computed order. Set only at the person's request; cleared when a task is completed, cancelled or archived. Ties fall back to the usual order; ranks need not be contiguous. |
 | A21 Scope | Optional `scope` slug, a filter within a workspace | `ready`, `agenda` and `summary` accept a scope, or the empty string for unscoped items. It is never a boundary and is never inferred. |
 | A22 Workspace isolation, stated | A workspace is the only boundary inside a database | Reads, references, history, exports, remembered facts and policy never cross. `Store.workspaces()` and `daymark workspaces` list them for local callers; the HTTP service exposes only the caller's own. |
+| A23 Person inbox tasks | `to_do` shows ready person-move tasks for the assignee, falling back to the project lead for unassigned tasks | Resolve the recipient under P11. Unknown or ambiguous names and non-person principals have an empty task section. Reuse A01 readiness and omit tasks already in the recipient's `to_answer`. Order by priority, deadline, then ID, with unset priorities and deadlines last. Keys use `t:WORKSPACE:TASK`. Inbox counts and digest include these tasks. |
+| A24 Actor directory | First-class `kind: actor` with `actor_type` (`person`, `agent`, `service`), unique `aliases`, and optional `messaging_principal` | Extends P11 resolution across ID, title, aliases and messaging principal while preserving `person` and `principal` records. Unknown or ambiguous names remain refused on writes. `ask --to` normalizes registered actor aliases to the canonical ID; `inbox` and `digest` match across all of an actor's spellings. Schema 7 (0.9.0). |
+| A25 Accountable, delegate and whose-move | Separate `assignee_id` (accountable), `delegate_id` (doer, tasks only), and derived `whose_move` | `views.whose_move` derives `{actor, role, reason}` in one precedence order: open question, proposal decision, wait, live claim, explicit `next_move`, `delegate_id`, then `assignee_id` (falling back to project lead where applicable). Delegated tasks surface in the delegate's `inbox` `to_do` when `next_move` is unset or `agent`. Schema 7 (0.9.0). |
+| A26 Core work fields (K4) | `actual_duration_minutes`, `parked` status, `waiting_detail`, and `kind: day` records | Admitted under S08 from `docs/architecture.md` K4. `done --actual-minutes N` records actual effort atomically beside `estimate_minutes`. `park` shelves a task out of `ready`, `agenda`, and `whose_move` without cancelling it; `resume` restores it to `open`. `wait --asked-on --next-nudge` and `nudge` track follow-through counts and nudge dates (`resume` clears them). `kind: day` (`day-YYYY-MM-DD`) stores `day_date`, `capacity_minutes`, `planned_task_ids`, and daily notes. Schema 7 (0.9.0). |
+| A27 Kernel shapes, pressure strategy, and workspace fields (K1–K3) | Declarative `KIND_FIELDS` / `REMINDER_DELIVERY_FIELDS`, built-in `pressure` rank strategy, and workspace-level `FieldDef` declarations | `entity_shape(kind)` formalizes per-kind field ownership and separates reminder delivery fields from task fields. `pressure` exposes time-pressure ordering as an inspectable, configurable strategy (`respect_focus`). Workspace-level typed fields (`workspace_fields` / `set_workspace_fields`) let plugins and cross-project methods store validated typed `values` on any task without touching the kernel. |
+| A28 Typed asks, autonomous standing grants, propose-only policy, and K5 anchors | Response kinds on `ask`, revocable standing grants (`grant`), `propose_only` actors, and `prepare` lead-time proposals | `ask` carries optional `response_kind` (`decide`, `approve`, `do`, `credential`, `review`, `set`, `session`, `fyi`), `intent`, `end_state`, and `grant_scope`. Both people and agents may create visible, scoped, audited, revocable standing grants (`grant add`/`list`/`revoke`, or `answer --make-standing`); matching asks auto-approve with an audit note instead of blocking. `set_propose_only` restricts named actors to `propose`. `prepare ANCHOR --step "Title:Nd"` generates backward-dated preparation proposals with idempotent source refs. |
+| A29 Personal overlays, project roles, incremental sync, and Rev answer inbox (C14, C01, C10) | Per-actor overlays (`overlay`), project roles (`owner`/`editor`/`viewer`), incremental sync (`sync pull`/`push`), and Rev `answer` surfacing | Personal planning overlays (`planned`, `focus`, `note`) live separately per actor over shared tasks without mutating shared state (C14). Optional per-project member roles enforce read/write/admin when set while remaining workspace-open by default (C01). `sync pull --since CURSOR` and `sync push FILE` transfer incremental bundles idempotently and report explicit conflicts instead of silently overwriting diverged records (C10). Ready `next_move=answer` tasks in `rev` surface in `to_do` for a person actor. |
 
 ## Decisions for projects
 
@@ -352,3 +359,41 @@ tracks its revision even when an older client writes it. Existing local
 configuration receipts provide replay without a schema marker change. The
 native backup covers this state. Logical workspace imports keep destination
 authority and local policy receipts.
+
+
+## Questions, watching and follow-ups
+
+A review of one deployment's records showed where shared work fails. Most
+questions put to a person through an agent ledger were answered in
+conversation and closed by the asker, not answered in the ledger. Most open
+items belonged to a session that no longer existed. Some answers given after
+a long wait reached no agent. A hosted agent message board
+([Vercel Board](https://vercel.com/docs/board/concepts/tasks), 2026-11)
+supplied the mechanisms to compare against.
+
+| Choice | Decision | Why |
+|---|---|---|
+| Where a question lives | In `metadata["daymark.question"]`, with its wording and the answer as notes | Four clients store a question with options and an answer, which meets the admission rule (S08). It stays plugin data for one release so no embedding application needs an upgrade; promote it to a typed field with the per-kind record split (K1). |
+| Asking gives the task up | `ask` releases the claim and sets `next_move` to answer; `answer` restores the earlier `next_move` | The answer must not depend on the asking session surviving. Any worker can take the task and read the thread. |
+| Who may answer | Anyone but the asker; the asker may relay a named person's answer, recorded as relayed | Most answers arrive in conversation, so a rule that forbade relaying would be bypassed. An actor name is still a label, not proof. |
+| Waiting | `watch` reads the event log after a cursor and returns the last event examined | A cursor, not a subscription: nothing has to stay running, and a change made before the watcher started is not lost. Own writes do not wake the watcher. A timeout is a distinct result with exit 8. |
+| Follow-ups | An ordinary agent task with an earliest start, created by `followup` | A reminder needs a person and a delivery channel. Ready work needs neither and survives the session. Intervals use `min`, `h`, `d`; a bare `m` is refused because `+Nm` already means months. |
+| Claims stay advisory | No fencing of a lapsed holder's writes yet | A person must be able to finish a task an agent holds. `--if-version` already fences a worker that keeps the version from `take`. Revisit if two workers are seen settling the same task. |
+| Not adopted | Channels, free-form messages between agents, two-way sync, per-channel grants | Messages hang off a task. Other systems are linked with a source reference, not mirrored. |
+
+
+## Who is woken, and what waits
+
+Two agent message boards were reviewed in 2026-11: [TalkTo](https://github.com/plannotator/talkto)
+(Apache-2.0, integrations MIT) and [chirp](https://github.com/CryogenicPlanet/chirp)
+(MIT). Both found that the cost of shared work is attention, not storage:
+every message can start a turn. No code was copied.
+
+| Choice | Decision | Why |
+|---|---|---|
+| What wakes an actor | Only what is addressed to them by exact name: a question to them, an answer to their question, their ready follow-up, an `@name` mention | Both boards wake on direct messages and exact mentions and hold everything else. Fuzzy names wake the wrong agent. |
+| How a scheduler decides | `inbox --count`: counts and a cursor, no task text | A wake carries ids and counts, then the agent pulls with its own cursor (TalkTo's wake notices carry no message text). Keeps instructions out of the trigger. |
+| Answers waiting | Stateless: the answer is the newest note on the task | Needs no cursor, so a new session of the asker still finds it. |
+| A person's view | A per-reader seen mark, monotonic, no event; the digest reads without marking | chirp keeps unread for people and cursors for agents apart, and background reads never mark. A digest that marked would hide what the person did not read. |
+| Summary caps | Up to eight tasks, three names each, 100 characters of the latest words | TalkTo's held-message summary uses the same shape. A digest must stay readable on a phone. |
+| Not adopted | A self-editing board; webhooks that retry forever unsigned; a post count called a standup; agent-to-agent direct chats | Daymark keeps kernel rules out of reach of agents, and messages hang off a task. |
