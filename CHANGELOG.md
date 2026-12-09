@@ -29,6 +29,17 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
   advancing work finished since they were last assessed.
 - Stored task records gain `bank` and `obviated` fields (null when unused);
   databases upgrade in place.
+- Review fixes before release (daymark#16): `obviated` is set only by a new
+  `obviate` write action, never by `create`/`update`, `/v1/operations` or
+  `/batch`; it needs a `bank.obviate` grant or an accepted proposal, a link that
+  is an existing ID or a URI with a scheme, and evidence. Only a person actor may
+  issue, widen or renew a `bank.obviate` grant (decision A30 amended). `reopen`
+  restores an obviated task's prior status and bank or wait detail (`prior` on
+  `obviated`). Accepting an obviation proposal closes its target in the same
+  write on every surface. Recheck uses the event log, so a linked record that
+  changed and returned still makes a banked task due, and a `recheck_after` with
+  a time is not due early. A project `plan` leaves banked tasks out and reports
+  `rollup.banked`. `find` marks banked results `banked`.
 
 ## [0.11.0] - 2026-12-08
 

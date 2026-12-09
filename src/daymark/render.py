@@ -124,6 +124,8 @@ def line(item: dict, now=None, reason=True, *, timezone="UTC", multiline=False) 
             tags.append(pressing)
     if item["status"] not in {"open"}:
         tags.append(item["status"])
+    if item.get("banked") or (item["status"] == "parked" and item.get("bank")):
+        tags.append("banked")
     if asked := open_question(item):
         tags.append(f"question for {asked['to']}")
     if item["deadline"]:
@@ -194,6 +196,8 @@ def search_text(page, *, mcp=False):
         row = f"{item['id']}  {item['title']}  [{item['status']}]"
         if item.get("archived"):
             row += "  [archived]"
+        if item.get("banked"):
+            row += "  [banked]"
         if mcp and item.get("claimed_by"):
             row += f"  claimed by {item['claimed_by']} until {item['claim_until']}"
         elif not mcp and "claim_until" in item:
@@ -1319,7 +1323,7 @@ MCP_GUIDE = (
     'claim, pass its reviewed version as expected_version.\n'
     '• Low-priority work that holds nothing up goes in the bank (daymark_act bank). It is out of every '
     'working view. With spare time, daymark_view bank mode=pick fit=MINUTES lists candidates; claim one to take it. '
-    'obviate with by and evidence closes work something else made unnecessary.\n'
+    'obviate with by and evidence closes work something else made unnecessary (reopen restores it).\n'
 ).rstrip()
 
 GUIDE = """\
@@ -1424,7 +1428,7 @@ Projects (as plain or as structured as the work needs)
   daymark bank ID [--recheck-after D] [--about REF]   park low-priority work out of every view; resume ID un-banks (no timer)
   daymark bank pick [--fit MIN] [--project P] [--move agent|person]   spare-capacity candidates, read-only; claim ID takes one
   daymark bank list [--due] / bank keep ID   due = date passed or a linked record changed since banking
-  daymark obviate ID --by REF --evidence TEXT   close work made unnecessary; a bank.obviate grant acts, else it proposes
+  daymark obviate ID --by REF --evidence TEXT   close work made unnecessary; a person-issued bank.obviate grant acts, else it proposes; reopen restores
   daymark roadmap P   product roadmap: triage queue, Now/Next/Later horizons, initiatives and releases
   Add stages, types, fields or milestones only when the person asks for them.
 Dates D: 2030-04-03, 2030-04-03T09:00, today, tomorrow, fri, +3d, +2w, +1m ("fri 09:00").

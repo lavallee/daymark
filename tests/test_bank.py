@@ -189,6 +189,7 @@ def test_pick_respects_scope():
 def test_obviate_directly_under_a_standing_grant_records_who_why_and_link():
     store = Store(":memory:")
     lead = at(store, "lead", NOW)
+    lead.actor_add("lead", type="person", id="lead")
     lead.add("Match the rounded rectangles", id="round")
     lead.bank("round")
     lead.grant_add("bank.obviate", grantee="courier")
@@ -205,6 +206,7 @@ def test_obviate_directly_under_a_standing_grant_records_who_why_and_link():
 
 def test_obviate_by_a_daymark_id_must_exist():
     t = make()
+    t.actor_add("sam", type="person", id="sam")
     t.add("Old", id="old")
     t.add("Replacement", id="new")
     t.grant_add("bank.obviate", grantee="sam")
@@ -234,6 +236,7 @@ def test_obviate_without_a_grant_proposes_and_a_decider_accepts():
 
 def test_obviate_refuses_without_evidence_or_link_and_leaves_the_task_alone():
     t = make()
+    t.actor_add("sam", type="person", id="sam")
     t.add("Keep", id="keep")
     t.grant_add("bank.obviate", grantee="sam")
     for kwargs in ({"by": "x", "evidence": ""}, {"by": "x", "evidence": "   "}, {"by": "", "evidence": "why"}):
@@ -246,6 +249,7 @@ def test_obviate_refuses_without_evidence_or_link_and_leaves_the_task_alone():
 
 def test_reopen_restores_an_obviated_task():
     t = make()
+    t.actor_add("sam", type="person", id="sam")
     t.add("Was needed", id="n")
     t.grant_add("bank.obviate", grantee="sam")
     t.obviate("n", by="https://example.test/m/1", evidence="Gone")

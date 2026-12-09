@@ -53,6 +53,7 @@ def test_cli_bank_pick_list_keep_and_obviate(tmp_path, capsys):
     # Without a standing grant, obviate files a proposal and says so.
     status, out = run(db, "obviate", "docs", "--by", "https://example.test/commit/1", "--evidence", "Rewritten", capsys=capsys)
     assert status == 0 and "decider must accept" in out
+    assert run(db, "actor", "add", "sam", "--type", "person", capsys=capsys)[0] == 0
     assert run(db, "grant", "add", "--scope", "bank.obviate", "--for", "sam", capsys=capsys)[0] == 0
     status, out = run(db, "obviate", "docs", "--by", "https://example.test/commit/1", "--evidence", "Rewritten", "--json", capsys=capsys)
     result = json.loads(out)
@@ -108,7 +109,8 @@ def test_mcp_acts_and_views_and_read_only(tmp_path):
     assert not proposal.get("isError") and "decider must accept" in proposal["content"][0]["text"]
     refused = call(tasks, "daymark_act", action="obviate", id="round", by="msg:thread-1")
     assert refused["isError"] is True
-    tasks.grant_add("bank.obviate", grantee="courier")
+    Tasks(store, actor="boss").actor_add("boss", type="person", id="boss")
+    Tasks(store, actor="boss").grant_add("bank.obviate", grantee="courier")
     closed = call(tasks, "daymark_act", action="obviate", id="round", by="msg:thread-1", evidence="Dropped")
     assert not closed.get("isError") and "cancelled" in closed["content"][0]["text"]
 
@@ -124,6 +126,7 @@ def test_http_reads_operations_and_grant_match():
     auth = {"agent-token": {"workspace": "lab", "principal": "courier"}, "lead-token": {"workspace": "lab", "principal": "lead"}}
     with closing(Store(":memory:")) as store, TestClient(create_app(store, auth)) as server:
         lead = Tasks(store, "lab", actor="lead")
+        lead.actor_add("lead", type="person", id="lead")
         lead.add("Match the corners", id="round", minutes=10, priority=2)
         lead.add("Big job", id="big", minutes=240, priority=1)
         with Client("http://sample.invalid", "agent-token", transport=server._transport) as c:

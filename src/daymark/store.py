@@ -22,6 +22,8 @@ from pydantic import ValidationError
 
 from . import __version__, cursors, outbox, plans, project_feed, ranks
 from .models import (
+    OBVIATE_METADATA,
+    OBVIATE_SCOPE,
     DomainError,
     Entity,
     Recurrence,
@@ -140,6 +142,7 @@ class Store:
         )
         self._lock = threading.RLock()
         self._actor = None  # Who is acting in the current execute; recorded on its events.
+        self._obviation_authority = None  # Set only while an accepted proposal closes its target.
         try:
             if require_existing and not self._has_schema():
                 raise DomainError(
@@ -1157,6 +1160,10 @@ class Store:
     def _execute(self, workspace, operation_id, action, payload, expected_version):
         if action == "take" and payload.get("owner") != self._actor:
             invalid("Take requires the owner to match the acting worker")
+        if action in {"create", "update"} and "obviated" in payload:
+            # An obviation is authority-bearing: only the obviate action (or an accepted
+            # obviation proposal) records one, so no generic edit can set it.
+            invalid("An obviation is recorded only by the obviate action; use daymark obviate")
         forgetting = action == "forget"
         if forgetting:
             if "id" not in payload or set(payload) - {"id", "review_token"}:
@@ -1197,6 +1204,7 @@ class Store:
             payload = {key: value for key, value in payload.items() if key not in {"scope", "context", "project"}}
             payload["id"] = candidate["id"]
         before = None
+        pending_obviation = None
         if action == "create":
             if expected_version != 0:
                 raise DomainError("conflict", "Create requires version zero")
@@ -1308,6 +1316,7 @@ class Store:
                 ):
                     invalid("Source references are stable")
             elif action in {"accept", "dismiss"}:
+                pending_obviation = None
                 if set(payload) != {"id"}:
                     invalid("Unexpected action fields")
                 if before["status"] != "proposed":
@@ -1320,6 +1329,16 @@ class Store:
                 if action == "accept":
                     require_visible_proposal(before)
                     raw["status"] = "waiting" if before["waiting_on"] else "open"
+                    pending_obviation = self._obviation_request(workspace, before)
+                    if pending_obviation:
+                        # Accepting is the authority: the target closes in this transaction,
+                        # on every surface, and the proposal is done with it.
+                        raw.update(status="completed", completed_at=now)
+                        raw["notes"] = [*before["notes"], {
+                            "id": uuid.uuid5(uuid.NAMESPACE_URL, canonical([workspace, raw["id"], "note", operation_id])).hex[:12],
+                            "at": now, "author": self._actor, "text": pending_obviation["note"]}]
+            elif action == "obviate":
+                self._obviate(workspace, raw, before, payload, now)
             elif action in {"complete", "cancel", "reopen", "archive", "skip", "delete"}:
                 allowed = {"id", "completed_at", "actual_duration_minutes"} if action == "complete" else {"id", "completed_at"}
                 if set(payload) - allowed:
@@ -1340,6 +1359,11 @@ class Store:
                     raw.update(status="cancelled", completed_at=None)
                 elif action == "reopen":
                     raw.update(status="open", completed_at=None, archived=False)
+                    prior = (before.get("obviated") or {}).get("prior") if before["status"] == "cancelled" else None
+                    if prior:
+                        # An obviated task goes back to what it was: banked, parked or waiting.
+                        raw.update(status=prior["status"], bank=prior.get("bank"),
+                                   waiting_on=prior.get("waiting_on"), waiting_detail=prior.get("waiting_detail"))
                     # Reopening a met condition says it no longer holds. Bringing back an
                     # archived or dropped one keeps the last assessment.
                     if (
@@ -1398,12 +1422,9 @@ class Store:
                 invalid("A condition's status follows its state; assess it instead")
             if raw.get("status") != "cancelled":
                 raw["status"] = follows
-        if action in {"create", "update"}:
+        if action in {"create", "update"} and isinstance(payload.get("bank"), dict):
             # The kernel stamps when and by whom, so a replayed request is identical.
-            if isinstance(payload.get("bank"), dict):
-                raw["bank"] = {"since": now, **payload["bank"]}
-            if isinstance(payload.get("obviated"), dict):
-                raw["obviated"] = {**payload["obviated"], "at": now, "by_actor": self._actor}
+            raw["bank"] = {"since": now, **payload["bank"]}
         data = self._validated(raw)
         # A banked task is parked and an obviated one is cancelled; the record never
         # outlives its state. Saying otherwise is refused, and leaving the state
@@ -1441,6 +1462,8 @@ class Store:
                 self._detach_members(before, data, operation_id, now)
             self._validate_entity(data)
             self._event(workspace, operation_id, action, before, data)
+            if pending_obviation and pending_obviation["apply"]:
+                self._apply_obviation(workspace, operation_id, pending_obviation)
             if data["recurrence"] and (
                 action == "skip"
                 or (
@@ -1458,6 +1481,105 @@ class Store:
         result = {"task": data} if taking else data
         self._record(workspace, operation_id, digest, result)
         return result
+
+    def _holds_grant(self, workspace, scope, actor, now):
+        """Whether ``actor`` holds an active standing grant for ``scope`` (its own or a ``*`` one)."""
+        if not actor:
+            return False
+        return any(
+            g["scope"] == scope and g["grantee"] in (actor, "*")
+            for g in self.list_grants(workspace, now=now)
+        )
+
+    def _is_person(self, workspace, name):
+        """Whether ``name`` is a registered actor of type person, and nothing else by that name."""
+        if not isinstance(name, str) or not name.strip():
+            return False
+        found = [
+            a for a in self.list(workspace, kind="actor")
+            if name in (a["id"], a["title"], a.get("messaging_principal"), *(a.get("aliases") or ()))
+        ]
+        return bool(found) and all(a.get("actor_type") == "person" for a in found)
+
+    def _obviate(self, workspace, raw, before, payload, now):
+        """The single place an obviation is recorded: authority, link, evidence, then the prior state."""
+        by_proposal = self._obviation_authority
+        if set(payload) - {"id", "by", "evidence"}:
+            invalid("Unexpected obviation fields")
+        by, evidence = payload.get("by"), payload.get("evidence")
+        if not isinstance(by, str) or not by.strip() or not isinstance(evidence, str) or not evidence.strip():
+            invalid("Obviating needs a link (a Daymark ID or a URI) and evidence")
+        by, evidence = by.strip(), evidence.strip()
+        if before["kind"] != "task" or before["archived"] or before["status"] not in ("open", "waiting", "parked"):
+            invalid("Only a live task can be obviated")
+        if by == before["id"]:
+            invalid("A task cannot be obviated by itself")
+        if not by_proposal and not self._holds_grant(workspace, OBVIATE_SCOPE, self._actor, now):
+            raise DomainError(
+                "forbidden",
+                "Obviating needs a standing bank.obviate grant or an accepted proposal",
+                ["daymark obviate files a proposal when you hold no grant."],
+            )
+        exists = self.db.execute(
+            "SELECT 1 FROM daymark_entities WHERE workspace=? AND id=?", (workspace, by)
+        ).fetchone()
+        if not exists and not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", by):
+            invalid("The link must be an existing Daymark ID or a URI with a scheme")
+        live_bank = before.get("bank") if before["status"] == "parked" else None
+        raw.update(
+            status="cancelled",
+            completed_at=None,
+            obviated={
+                "by": by, "evidence": evidence, "at": now, "by_actor": self._actor,
+                "proposed_by": (by_proposal or {}).get("proposed_by"),
+                "prior": {
+                    "status": before["status"], "bank": live_bank,
+                    "waiting_on": before.get("waiting_on"), "waiting_detail": before.get("waiting_detail"),
+                },
+            },
+        )
+
+    def _obviation_request(self, workspace, proposal):
+        """What accepting this proposal must do, or None when it is not an obviation proposal."""
+        request = (proposal.get("metadata") or {}).get(OBVIATE_METADATA)
+        if request is None:
+            return None
+        if (
+            not isinstance(request, dict)
+            or not all(isinstance(request.get(k), str) and request[k].strip() for k in ("target", "by", "evidence"))
+        ):
+            invalid("This obviation proposal is malformed")
+        row = self.db.execute(
+            "SELECT actor FROM daymark_events WHERE workspace=? AND entity_id=? ORDER BY seq LIMIT 1",
+            (workspace, proposal["id"]),
+        ).fetchone()
+        request = {**request, "proposed_by": (row[0] if row and row[0] else request.get("proposed_by"))}
+        try:
+            target = self.get(workspace, request["target"])
+        except DomainError:
+            target = None
+        live = bool(
+            target and target["kind"] == "task" and not target["archived"]
+            and target["status"] in ("open", "waiting", "parked")
+        )
+        verb = f"Obviated {request['target']} by {request['by']}"
+        note = verb if live else f"{request['target']} was already closed; nothing to obviate"
+        return {**request, "apply": live, "note": note}
+
+    def _apply_obviation(self, workspace, operation_id, request):
+        """Close the target of an accepted obviation proposal, in the accepting transaction."""
+        target = self.get(workspace, request["target"])
+        self._obviation_authority = {"proposed_by": request["proposed_by"]}
+        try:
+            self._execute(
+                workspace,
+                uuid.uuid5(uuid.NAMESPACE_URL, canonical([workspace, operation_id, "obviate"])).hex,
+                "obviate",
+                {"id": target["id"], "by": request["by"], "evidence": request["evidence"]},
+                target["version"],
+            )
+        finally:
+            self._obviation_authority = None
 
     def _take_candidate(self, workspace, payload, now):
         """Selection uses the same readiness and ordering that the worker sees."""
@@ -1689,8 +1811,13 @@ class Store:
         expires_at=None,
         id=None,
         now=None,
+        actor=None,
     ):
-        """Create a visible, scoped, revocable standing grant (both people and agents may create)."""
+        """Create a visible, scoped, revocable standing grant (both people and agents may create).
+
+        The one exception is ``bank.obviate``: only a registered person actor, named by ``actor``,
+        may issue, widen or renew it (decision A30, amended).
+        """
         from .coordination import RESPONSE_KINDS
 
         if not isinstance(workspace, str) or not 1 <= len(workspace) <= 128:
@@ -1703,6 +1830,12 @@ class Store:
             invalid(f"response_kind must be one of: {', '.join(RESPONSE_KINDS)}")
         if rationale is not None and (not isinstance(rationale, str) or len(rationale) > 1000):
             invalid("Grant rationale must be at most 1,000 characters")
+        if scope.strip() == OBVIATE_SCOPE and not self._is_person(workspace, actor):
+            raise DomainError(
+                "forbidden",
+                "Only a person may issue a bank.obviate grant",
+                ["Ask a person to run: daymark grant add --scope bank.obviate --for NAME"],
+            )
         exp = normalize_now(expires_at).isoformat() if expires_at else None
         grant_id = id or f"gr-{uuid.uuid4().hex[:8]}"
         stamp = normalize_now(now).isoformat()

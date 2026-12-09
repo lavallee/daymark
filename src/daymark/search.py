@@ -170,6 +170,16 @@ def _records(store, workspace, hits, projection):
     return [line_record(rows[id]) if projection == "line" else rows[id] for id in ids]
 
 
+def _mark_banked(store, workspace, items):
+    """Label banked tasks in an explicit search. The bank is hidden from working views, not from find."""
+    parked = [x for x in items if x.get("kind") == "task" and x.get("status") == "parked"]
+    if parked and _usable(store):
+        held = _fetch(store, workspace, [x["id"] for x in parked], fields=("bank", "status"))
+        for item in parked:
+            if (held.get(item["id"]) or {}).get("bank"):
+                item["banked"] = True
+
+
 def entity_filters(kind, status, *, scope=None, context=None):
     """Push full-record selection to the owner of the data, including older query services."""
     validate_kind_status(kind, status)
@@ -255,6 +265,7 @@ def page(
         if projection:
             result["items"] = _records(store, workspace, result["items"], projection)
             result["projection"] = projection
+        _mark_banked(store, workspace, result["items"])
     if context is not None:
         result["context"] = context
     if ref is not None:

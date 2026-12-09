@@ -336,6 +336,14 @@ class Note(Model):
         return aware(value)
 
 
+class WaitingDetail(Model):
+    """Structured follow-through metadata for a waiting task (K4)."""
+
+    asked_on: Temporal | None = None
+    next_nudge: Temporal | None = None
+    nudge_count: int = Field(default=0, ge=0, le=1000)
+
+
 class BankState(Model):
     """A banked task: low-priority work that waits invisibly until spare capacity or a change.
 
@@ -358,6 +366,21 @@ class BankState(Model):
         return aware(value) if value is not None else value
 
 
+# Metadata key on a proposal asking to close a task as no longer needed.
+OBVIATE_METADATA = "bank.obviate"
+# The one grant scope only a person may issue (amends decision A30).
+OBVIATE_SCOPE = "bank.obviate"
+
+
+class PriorState(Model):
+    """What a task was before it was obviated, so reopening puts it back where it was."""
+
+    status: Literal["open", "waiting", "parked"]
+    bank: BankState | None = None
+    waiting_on: str | None = Field(default=None, max_length=500)
+    waiting_detail: WaitingDetail | None = None
+
+
 class Obviation(Model):
     """Why a cancelled task was no longer needed: the structured reason and what made it so."""
 
@@ -369,6 +392,8 @@ class Obviation(Model):
     by_actor: str | None = Field(default=None, max_length=200)
     proposed_by: str | None = Field(default=None, max_length=200)
     at: datetime
+    # Absent on records written before 0.12.1; reopening those gives plain open work.
+    prior: PriorState | None = None
 
     @field_validator("by", "evidence")
     @classmethod
@@ -397,14 +422,6 @@ class Stage(Model):
     label: str = Field(min_length=1, max_length=200)
     status: Literal["open", "waiting", "parked", "completed", "cancelled"]
     color: Literal[COLORS] | None = None  # type: ignore[valid-type]
-
-
-class WaitingDetail(Model):
-    """Structured follow-through metadata for a waiting task (K4)."""
-
-    asked_on: Temporal | None = None
-    next_nudge: Temporal | None = None
-    nudge_count: int = Field(default=0, ge=0, le=1000)
 
 
 # Custom number values: integers are kept exact within this bound (the largest

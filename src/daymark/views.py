@@ -687,6 +687,39 @@ def _banked_rows(store, workspace):
     return [x for x in found if x.get("bank")]
 
 
+def _bank_baseline(store, workspace, item) -> int:
+    """The event number of the task's latest bank or keep: the start of its current record's run."""
+    rows = store.db.execute(
+        "SELECT seq, after_data FROM daymark_events WHERE workspace=? AND entity_id=? ORDER BY seq DESC",
+        (workspace, item["id"]),
+    ).fetchall()
+    baseline = 0
+    for seq, after in rows:
+        data = json.loads(after) if after else None
+        if not data or data.get("bank") != item["bank"]:
+            break
+        baseline = seq
+    return baseline
+
+
+def _state_changes(store, workspace, ref, baseline) -> list[str]:
+    """The watched states a linked record moved through after ``baseline``, in order. Empty if none.
+
+    Every state-changing event counts, so a task done and then reopened is still a change.
+    """
+    moved = []
+    rows = store.db.execute(
+        "SELECT before_data, after_data FROM daymark_events WHERE workspace=? AND entity_id=? AND seq>? ORDER BY seq",
+        (workspace, ref, baseline),
+    ).fetchall()
+    for before, after in rows:
+        was = watch_state(json.loads(before)) if before else "missing"
+        now_state = watch_state(json.loads(after)) if after else "missing"
+        if was != now_state:
+            moved += [was, now_state] if not moved else [now_state]
+    return moved
+
+
 def bank(store, workspace, *, now=None, due=False, scope=None, project=None):
     """Banked tasks, oldest first, each with why it is due for another look (if it is).
 
@@ -716,15 +749,20 @@ def bank(store, workspace, *, now=None, due=False, scope=None, project=None):
             bank_state = item["bank"]
             reasons = []
             after = bank_state.get("recheck_after")
-            if after and day_offset(after, now) <= 0:
+            # A date is a day, so it is due from the start of that day; a time is due at that instant.
+            if after and start_has_arrived(after, now):
                 reasons.append("recheck date has passed")
             seen = bank_state.get("watching") or {}
+            baseline = None
             for ref in bank_links(item):
-                current = state(ref)
-                if seen.get(ref) != current:
-                    reasons.append(
-                        f"{ref} is now {current}" if ref in seen else f"{ref} was linked after banking ({current})"
-                    )
+                if ref not in seen:
+                    reasons.append(f"{ref} was linked after banking ({state(ref)})")
+                    continue
+                if baseline is None:
+                    baseline = _bank_baseline(store, workspace, item)
+                moved = _state_changes(store, workspace, ref, baseline)
+                if moved:
+                    reasons.append(f"{ref} changed since the last look ({moved[0]} to {moved[-1]}; now {state(ref)})")
             if due and not reasons:
                 continue
             out.append({**item, "due_because": reasons})
@@ -1257,6 +1295,10 @@ def _build(project, tasks, by_id, people, labels, goals, now):
     # what refers to them: an archived dependency releases its dependents (A02).
     in_project = {t["id"]: t for t in tasks}
     tasks = sorted((t for t in tasks if not t["archived"]), key=plans.order_key)
+    # The bank is out of every working view: no card, lane, roll-up or count of work. The plan
+    # says only how many are banked; a banked item still answers for what refers to it.
+    banked = sum(1 for t in tasks if t.get("bank") and t["status"] == "parked")
+    tasks = [t for t in tasks if not (t.get("bank") and t["status"] == "parked")]
     members = {t["id"]: t for t in tasks}
     person_ids = {p["id"] for p in people}
     cards, proposed, off_board = [], [], 0
@@ -1380,6 +1422,7 @@ def _build(project, tasks, by_id, people, labels, goals, now):
         "overdue": sum(1 for c in cards if c["plan"]["overdue"]),
         "milestones": len(milestones),
         "proposed": len(proposed),
+        "banked": banked,
         "off_board": off_board,
         "estimate_minutes": summary["estimate_minutes"],
         "sums": summary["sums"],

@@ -129,7 +129,10 @@ shows what is worth a look because a linked record changed or a date passed;
 else made a task unnecessary, `daymark obviate ID --by REF --evidence TEXT`
 (REF is a Daymark ID or a URI such as a commit or message). With a standing
 `bank.obviate` grant it closes the task; without one it files a proposal for a
-decider. Never obviate without evidence you can cite; `reopen` undoes it.
+decider. Only a person can issue the grant; you cannot grant it to yourself.
+Never obviate without evidence you can cite; `reopen` puts the task back as it
+was. `find` still returns banked tasks (marked `banked`) and an `@mention` on
+one still reaches the inbox; both are deliberate.
 
 For a review-only MCP connection, launch `daymark mcp --read-only`. It
 exposes prime and view for status checks, blockers and handoffs.

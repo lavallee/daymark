@@ -389,7 +389,7 @@ def test_plan_read_resolves_dates_dependencies_people_and_rollups(tasks):
     assert view["rollup"] == {
         "stages": {"todo": 2, "doing": 1, "done": 0}, "total": 3, "done": 0,
         "percent_done": 0, "earliest_start": "2030-04-10", "latest_end": "2030-05-10",
-        "overdue": 1, "milestones": 1, "proposed": 0, "off_board": 0, "estimate_minutes": None,
+        "overdue": 1, "milestones": 1, "proposed": 0, "banked": 0, "off_board": 0, "estimate_minutes": None,
         "sums": {},
     }  # fmt: skip
     assert view["cursor"] == tasks.engine.head("w")

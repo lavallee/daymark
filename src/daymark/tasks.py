@@ -30,6 +30,7 @@ from . import coordination, plans, views
 from .client import Client
 from .cursors import cursor_number
 from .models import (
+    OBVIATE_METADATA,
     DomainError,
     Recurrence,
     SourceRef,
@@ -41,7 +42,7 @@ from .models import (
     start_has_arrived,
 )
 
-OBVIATE = "bank.obviate"  # Metadata key on a proposal to close a task as no longer needed.
+OBVIATE = OBVIATE_METADATA  # Metadata key on a proposal to close a task as no longer needed.
 _ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"  # No 0/o, 1/l/i.
 _WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 _BYDAY = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
@@ -981,7 +982,7 @@ class Tasks:
         if hasattr(self.engine, "matching_grant"):
             grant = self.engine.matching_grant(*self._ws, scope="bank.obviate", grantee=asker, now=self.now())
         if grant:
-            return self._act(id, "update", {"status": "cancelled", "obviated": {"by": by, "evidence": evidence}}, op=op)
+            return self._act(id, "obviate", {"by": by, "evidence": evidence}, op=op)
         proposal = self.propose(
             f"Obviate {current['title']}",
             description=f"{asker} proposes closing {id}: {evidence}\nMade unnecessary by: {by}",
@@ -989,18 +990,6 @@ class Tasks:
             op=op,
         )
         return {"proposal": proposal, "target": id, "applies": "when a decider accepts the proposal"}
-
-    def _apply_obviation(self, proposal, request):
-        """Carry out an accepted obviation proposal, then close the proposal itself."""
-        target = self.engine.get(*self._ws, request["target"])
-        if target["kind"] == "task" and not target["archived"] and target["status"] in ("open", "waiting", "parked"):
-            self._act(target["id"], "update", {"status": "cancelled", "obviated": {
-                "by": request["by"], "evidence": request["evidence"], "proposed_by": request.get("proposed_by"),
-            }})
-            note = f"Obviated {target['id']} by {request['by']}"
-        else:
-            note = f"{target['id']} was already closed; nothing to obviate"
-        return {**self.done(proposal["id"], note=note), "obviated_target": target["id"]}
 
     def skip(self, id, *, op=None):
         """Pass over one occurrence of a recurring task without recording completion."""
@@ -1030,22 +1019,22 @@ class Tasks:
         return self._act(id, "undo", op=op, expected_version=expected_version, review_token=review_token)
 
     def accept(self, id, *, op=None, expected_version=None, review_token=None):
-        """Accept the reviewed proposal, retaining a recorded wait."""
-        seen = {}
+        """Accept the reviewed proposal, retaining a recorded wait.
 
+        An obviation proposal also closes its target, inside the same write on every surface;
+        the result then names it as ``obviated_target``.
+        """
         def check(current, retry):
             # Older services permit a hidden acceptance. A versioned write
             # ensures a concurrent archive forces a new read before accepting.
             if not retry and not self._ws:
                 require_visible_proposal(current)
-            seen["obviate"] = (current.get("metadata") or {}).get(OBVIATE)
             return {}
 
         accepted = self._act(id, "accept", build=check, op=op,
                              expected_version=expected_version, review_token=review_token)
-        if seen.get("obviate"):
-            return self._apply_obviation(accepted, seen["obviate"])
-        return accepted
+        request = (accepted.get("metadata") or {}).get(OBVIATE)
+        return {**accepted, "obviated_target": request["target"]} if isinstance(request, dict) else accepted
 
     def dismiss(self, id, *, op=None, expected_version=None, review_token=None):
         return self._act(id, "dismiss", op=op, expected_version=expected_version, review_token=review_token)
@@ -1290,6 +1279,7 @@ class Tasks:
                 granted_by=heard_from.strip() if heard_from else me or self.actor,
                 rationale=grant_rationale or f"Standing grant from answer on {id}",
                 now=self.now(),
+                actor=me or self.actor,
             )
             return {**result, "standing_grant": grant}
         return result
@@ -1310,6 +1300,7 @@ class Tasks:
             expires_at=exp,
             id=id,
             now=self.now(),
+            actor=self._me() or self.actor,
         )
 
     def grant_revoke(self, grant_id):
@@ -2458,6 +2449,7 @@ class Tasks:
                 return self.engine.search(*self._ws, text, kind=kind, status=status, scope=scope,
                                           limit=limit, **options)["items"]
         items = self.engine.query(*self._ws, filters)
+        items = [{**x, "banked": True} if x.get("bank") else x for x in items]
         if scope is not None:
             items = [item for item in items if (item["scope"] or "") == scope]
         if context is not None:
