@@ -55,7 +55,7 @@ SIMPLE = {
     "ask", "answer", "watch", "followup", "inbox", "digest", "seen",
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
     "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "ritual", "overlay", "sync", "plan", "move", "changes", "goal", "goals",
-    "intake", "triage", "roadmap",
+    "intake", "triage", "roadmap", "bank", "obviate",
     "tree", "advise", "profile", "strategies", "condition", "assess", "explore",
 }  # fmt: skip
 
@@ -588,6 +588,8 @@ def _simple_commands(sub) -> None:
     intake.add_argument("--priority", type=int, choices=(0, 1, 2, 3, 4), default=0)
     intake.add_argument("-d", "--description")
     intake.add_argument("--active", action="store_true", help="Place directly in ready/open instead of parked triage")
+    intake.add_argument("--bank", action="store_true", help="Bank it: parked and out of every working view, triage included")
+    intake.add_argument("--recheck-after", metavar="D", help="With --bank, the date to look at it again")
     triage = add("triage", "Disposition a triaged product item (accept, move stage, icebox or dismiss)", writes=True)
     triage.add_argument("id")
     triage.add_argument("--accept", action="store_true", help="Accept out of triage into backlog (or --stage)")
@@ -603,6 +605,28 @@ def _simple_commands(sub) -> None:
     triage.add_argument("--parent", metavar="ID")
     triage.add_argument("--priority", type=int, choices=(0, 1, 2, 3, 4))
     triage.add_argument("--note", metavar="TEXT")
+    triage.add_argument("--bank", action="store_true", help="Bank it: out of every working view until picked or rechecked")
+    triage.add_argument("--recheck-after", metavar="D", help="With --bank, the date to look at it again")
+    bank = add(
+        "bank",
+        "Bank low-priority work (bank ID), pick from it (bank pick), list it (bank list [--due]), or keep it (bank keep ID)",
+        writes=True,
+    )
+    bank.add_argument("words", nargs="+", metavar="ID|pick|list|keep", help="A task ID to bank, or pick, list, or keep ID")
+    bank.add_argument("--recheck-after", metavar="D", help="Date to look at it again; there is no default timer")
+    bank.add_argument("--about", action="append", metavar="ID", help="Look again when this record changes state")
+    bank.add_argument("--note", metavar="TEXT")
+    bank.add_argument("--due", action="store_true", help="With list: only those worth another look, and why")
+    bank.add_argument("--fit", type=int, metavar="MINUTES", help="With pick: only tasks estimated to fit")
+    bank.add_argument("--scope", metavar="S")
+    bank.add_argument("--project", metavar="P")
+    bank.add_argument("--move", choices=("agent", "person"), help="With pick: whose move it is")
+    bank.add_argument("--limit", type=int, default=5, metavar="N", help="With pick: how many candidates")
+    bank.add_argument("--if-version", type=int, metavar="N")
+    obviate = add("obviate", "Close a task because something else made it unnecessary (needs evidence)", writes=True)
+    obviate.add_argument("id")
+    obviate.add_argument("--by", required=True, metavar="REF", help="A Daymark ID, or a URI such as a commit or message")
+    obviate.add_argument("--evidence", required=True, metavar="TEXT", help="How REF makes it unnecessary")
     roadmap = add("roadmap", "Product roadmap view: triage queue, Now/Next/Later horizons, initiatives and releases")
     roadmap.add_argument("project")
     condition = add("condition", "Record what must be true for a goal to be reached", writes=True)
@@ -1185,6 +1209,8 @@ def _simple(args, engine) -> int:
             priority=args.priority,
             description=args.description,
             active=args.active,
+            bank=args.bank,
+            recheck_after=args.recheck_after,
             op=op,
         ))
     elif name == "triage":
@@ -1203,8 +1229,37 @@ def _simple(args, engine) -> int:
             parent=args.parent,
             priority=args.priority,
             note=args.note,
+            bank=args.bank,
+            recheck_after=args.recheck_after,
             op=op,
         ))
+    elif name == "bank":
+        first, *rest = args.words
+        if first in {"pick", "list"} and not rest:
+            if first == "pick":
+                items = tasks.bank_pick(fit=args.fit, scope=args.scope, project=args.project, move=args.move, limit=args.limit)
+            else:
+                items = tasks.bank_list(due=args.due, scope=args.scope, project=args.project)
+            rows = [{**render.compact(x), **({"due_because": x["due_because"]} if x.get("due_because") else {})} for x in items]
+            out(rows, render.bank_text(items, now))
+        elif first == "keep" and len(rest) == 1:
+            entity(tasks.bank_keep(rest[0], recheck_after=args.recheck_after, note=args.note, op=op,
+                                   expected_version=args.if_version))
+        elif not rest:
+            entity(tasks.bank(first, recheck_after=args.recheck_after, about=args.about, note=args.note, op=op,
+                              expected_version=args.if_version))
+        else:
+            from .models import DomainError
+
+            raise DomainError("invalid", "Use: bank ID | bank pick | bank list [--due] | bank keep ID")
+    elif name == "obviate":
+        result = tasks.obviate(args.id, by=args.by, evidence=args.evidence, op=op)
+        if "proposal" in result:
+            out({"proposal": render.compact(result["proposal"]), "target": result["target"]},
+                f"Proposed: {result['proposal']['id']}  {result['proposal']['title']}\n"
+                "No standing bank.obviate grant, so a decider must accept it: daymark accept " + result["proposal"]["id"])
+        else:
+            entity(result)
     elif name == "roadmap":
         data = tasks.roadmap(args.project)
         out(data, render.roadmap_text(data))

@@ -117,6 +117,20 @@ features, bugs, performance ideas, pitches, and research with
 triaged. Manage the roadmap with `daymark roadmap P` (MCP `daymark_view` with
 `view: "roadmap"`, `id: P`) and `daymark triage ID --accept|--stage S|--icebox|--dismiss|--duplicate-of OTHER [--horizon now|next|later] [--appetite small|medium|big] [--milestone M] [--parent INIT]`.
 
+Low-priority work that holds nothing up lives in the bank: `daymark bank ID
+[--recheck-after D] [--about REF]` (or `intake ... --bank`, `triage ID --bank`;
+MCP `daymark_act` `bank`, `intake`/`triage` with `disposition: "bank"`). Banked
+tasks are out of every working view; `agenda` and `prime` show only a `banked`
+count. When you have spare capacity before a reset, `daymark bank pick --fit
+MINUTES` (MCP `daymark_view` `view: "bank"`, `mode: "pick"`) lists candidates
+by priority; it never claims, so `claim ID` the one you take. `bank list --due`
+shows what is worth a look because a linked record changed or a date passed;
+`bank keep ID` records that you looked. `resume ID` un-banks. When something
+else made a task unnecessary, `daymark obviate ID --by REF --evidence TEXT`
+(REF is a Daymark ID or a URI such as a commit or message). With a standing
+`bank.obviate` grant it closes the task; without one it files a proposal for a
+decider. Never obviate without evidence you can cite; `reopen` undoes it.
+
 For a review-only MCP connection, launch `daymark mcp --read-only`. It
 exposes prime and view for status checks, blockers and handoffs.
 

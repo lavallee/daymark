@@ -638,6 +638,126 @@ def _local_deadline_bucket(item, now, zone, first, through, last_instant):
     return bucket, day.isoformat(), (0, instant, item["id"])
 
 
+def watch_state(item) -> str:
+    """What a banked task watches in a linked record: its status, or a condition's assessment."""
+    if item is None:
+        return "missing"
+    if item.get("archived"):
+        return "cancelled"
+    if item.get("kind") == "condition" and item.get("status") != "cancelled":
+        return f"condition:{item.get('condition')}"
+    return item["status"]
+
+
+def bank_links(item) -> list[str]:
+    """The records a banked task is tied to: what it depends on, advances, or was banked about."""
+    bank = item.get("bank") or {}
+    return sorted({*item["depends_on"], *item["advances"], *bank.get("about", [])})
+
+
+def _banked_sql(project=None):
+    return (
+        "FROM daymark_entities WHERE workspace=? AND kind='task' AND archived=0 "
+        "AND status='parked' AND json_extract(data,'$.bank') IS NOT NULL"
+    )
+
+
+def banked_count(store, workspace, scope=None) -> int:
+    """How many tasks are banked. The only thing the working views say about the bank."""
+    if scope is None:
+        try:
+            return store.db.execute("SELECT count(*) " + _banked_sql(), (workspace,)).fetchone()[0]
+        except sqlite3.OperationalError as exc:
+            if "no such function: json_extract" not in str(exc):
+                raise
+    return sum(1 for x in _banked_rows(store, workspace) if in_scope(x, scope))
+
+
+def _banked_rows(store, workspace):
+    try:
+        rows = store.db.execute("SELECT data " + _banked_sql(), (workspace,)).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such function: json_extract" not in str(exc):
+            raise
+        rows = store.db.execute(
+            "SELECT data FROM daymark_entities WHERE workspace=? AND kind='task' AND archived=0 AND status='parked'",
+            (workspace,),
+        ).fetchall()
+    found = (json.loads(data) for (data,) in rows)
+    return [x for x in found if x.get("bank")]
+
+
+def bank(store, workspace, *, now=None, due=False, scope=None, project=None):
+    """Banked tasks, oldest first, each with why it is due for another look (if it is).
+
+    Due is by event, never by a default timer: the recheck date has come, or something
+    the task is tied to has changed state since it was banked or last kept.
+    """
+    if scope is not None and not isinstance(scope, str):
+        raise DomainError("invalid", "Scope must be a name or an empty string")
+    now = normalize_now(now)
+    with store.read_snapshot():
+        if not _usable(store):
+            return []
+        out = []
+        states = {}
+
+        def state(ref):
+            if ref not in states:
+                try:
+                    states[ref] = watch_state(store.get(workspace, ref))
+                except DomainError:
+                    states[ref] = "missing"
+            return states[ref]
+
+        for item in sorted(_banked_rows(store, workspace), key=lambda x: (x["bank"]["since"], x["id"])):
+            if not in_scope(item, scope) or (project is not None and item["project_id"] != project):
+                continue
+            bank_state = item["bank"]
+            reasons = []
+            after = bank_state.get("recheck_after")
+            if after and day_offset(after, now) <= 0:
+                reasons.append("recheck date has passed")
+            seen = bank_state.get("watching") or {}
+            for ref in bank_links(item):
+                current = state(ref)
+                if seen.get(ref) != current:
+                    reasons.append(
+                        f"{ref} is now {current}" if ref in seen else f"{ref} was linked after banking ({current})"
+                    )
+            if due and not reasons:
+                continue
+            out.append({**item, "due_because": reasons})
+        return out
+
+
+def bank_pick(store, workspace, *, now=None, fit=None, scope=None, project=None, move=None, limit=5):
+    """The best banked candidates for spare capacity. Reads only; claiming is a separate act.
+
+    The ``time-fit`` strategy keeps tasks whose own estimate fits ``fit`` minutes (a task with
+    no estimate does not fit), and priority orders them: most important first, oldest first.
+    """
+    if move not in (None, "agent", "person"):
+        raise DomainError("invalid", "Move must be agent or person")
+    if fit is not None and (type(fit) is not int or not 1 <= fit <= 1440):
+        raise DomainError("invalid", "Fit must be minutes between 1 and 1440")
+    if type(limit) is not int or not 1 <= limit <= 200:
+        raise DomainError("invalid", "Limit must be between 1 and 200")
+    now = normalize_now(now)
+    items = [x for x in bank(store, workspace, now=now, scope=scope, project=project)
+             if move is None or x.get("next_move") == move]
+    if fit is not None:
+        from .strategies import Advice, Snapshot
+        from .strategies import get as strategy
+
+        view = Snapshot(now=now, timezone="UTC", ready=tuple(items), open=(), waiting=(), proposed=())
+        advice = Advice(picks=items)
+        strategy("time-fit").apply(view, advice, {"minutes": fit})
+        items = advice.picks
+    items.sort(key=lambda x: (x.get("priority") or 9, x["created_at"], x["id"]))
+    return items[:limit]
+
+
 def agenda(store, workspace, *, now=None, days=7, scope=None, context=None, deadlines=False, day_zone=None):
     """The shape of the days ahead: what is late, due, planned, waiting or proposed.
 
@@ -668,13 +788,15 @@ def agenda(store, workspace, *, now=None, days=7, scope=None, context=None, dead
         if context is not None:
             out["window"]["context"] = context
     if not deadlines:
-        out.update(waiting=[], proposed=[], later_or_undated=0)
+        out.update(waiting=[], proposed=[], later_or_undated=0, banked=0)
     statuses = ("open", "waiting") if deadlines else LIVE
     fields = ("deadline", "created_at") if deadlines else _READY_FIELDS
     with store._lock:
         if not _usable(store):
             return out
         with store._transaction(write=False):
+            if not deadlines:
+                out["banked"] = banked_count(store, workspace, scope)
             shown = []
             for item in _task_fields(
                 store, workspace, statuses, fields, scope=scope, context=context, deadlines=deadlines
@@ -982,7 +1104,7 @@ def orientation(store, workspace, *, now=None, owner=None, scope=None):
     now = normalize_now(now)
     counts = dict.fromkeys(_COUNT_FIELDS, 0)
     result = {"summary": counts, "ready": [], "memories": [], "next_memory": None,
-              "as_of": now.isoformat()}
+              "as_of": now.isoformat(), "banked": 0}
     if scope is None:
         result.update(activity_cursor=0, activity_checkpoint=cursors.checkpoint(store, workspace, 0))
     else:
@@ -991,6 +1113,7 @@ def orientation(store, workspace, *, now=None, owner=None, scope=None):
         if not _usable(store):
             return result
         with store._transaction(write=False):
+            result["banked"] = banked_count(store, workspace, scope)
             links = _readiness_links(store, workspace)
             items = _task_fields(store, workspace, LIVE, _READY_FIELDS, scope=scope)
             eligible = (item for item in items if _count_for_summary(item, counts, now, owner, links))
@@ -1672,6 +1795,8 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None):
             )
             for target, data in rows:
                 task = json.loads(data)
+                if task.get("bank"):
+                    continue  # Banked work is not moving the condition.
                 if in_scope(task, scope):
                     advancing[target].append({key: task[key] for key in ("id", "title", "status")})
                     if task["status"] == "completed" and task["completed_at"]:
@@ -1766,7 +1891,7 @@ def roadmap_from_plan(p: dict) -> dict:
     """Shape a project plan into a Linear/Basecamp-style product roadmap view."""
     project = p["project"]
     container_types = {t["id"] for t in p.get("types", []) if t.get("container")}
-    tasks_list = p.get("tasks", [])
+    tasks_list = [t for t in p.get("tasks", []) if not t.get("bank")]  # The bank is not a roadmap lane.
     proposed_list = p.get("proposed", [])
     all_by_id = {t["id"]: t for t in [*tasks_list, *proposed_list]}
     raw_parents = p.get("parents") or {}

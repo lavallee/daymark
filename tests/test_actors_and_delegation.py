@@ -180,7 +180,7 @@ def test_0_8_3_database_upgrades_in_place(tmp_path):
             "aliases": [],
             "messaging_principal": None,
             "delegate_id": None,
-            "waiting_detail": None,
+            "waiting_detail": None, "bank": None, "obviated": None,
             "actual_duration_minutes": None,
             "day_date": None,
             "capacity_minutes": None,

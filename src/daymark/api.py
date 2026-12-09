@@ -410,6 +410,29 @@ def create_router(store: Any) -> APIRouter:
     ) -> Any:
         return _invoke(store.explore, identity(request).workspace, goal, now=now, scope=scope)
 
+    @router.get("/bank", operation_id="daymark_v1_bank")
+    def bank(
+        request: Request,
+        mode: Literal["list", "due", "pick"] = Query("list"),
+        scope: str | None = Query(None, max_length=100),
+        project: str | None = Query(None, min_length=1, max_length=128),
+        move: Literal["agent", "person"] | None = Query(None),
+        fit: int | None = Query(None, ge=1, le=1440),
+        limit: int = Query(5, ge=1, le=200),
+        now: str | None = Query(None, max_length=40),
+    ) -> Any:
+        workspace = identity(request).workspace
+        if mode == "pick":
+            extra = {k: v for k, v in (("fit", fit), ("move", move)) if v is not None}
+            return _invoke(store.bank_pick, workspace, now=now, scope=scope, project=project, limit=limit, **extra)
+        return _invoke(store.bank, workspace, now=now, due=mode == "due", scope=scope, project=project)
+
+    @router.get("/grants/match", operation_id="daymark_v1_grant_match")
+    def grant_match(request: Request, scope: str = Query(..., min_length=1, max_length=200)) -> Any:
+        """The caller's own standing grant for a scope, if any. Never another actor's."""
+        who = identity(request)
+        return {"grant": _invoke(store.matching_grant, who.workspace, scope=scope, grantee=who.principal)}
+
     @router.get("/orientation", operation_id="daymark_v1_orientation")
     def orientation(request: Request, now: str | None = Query(None, max_length=40),
                     scope: str | None = Query(None, max_length=100)) -> Any:

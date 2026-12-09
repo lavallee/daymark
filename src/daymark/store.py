@@ -1398,7 +1398,21 @@ class Store:
                 invalid("A condition's status follows its state; assess it instead")
             if raw.get("status") != "cancelled":
                 raw["status"] = follows
+        if action in {"create", "update"}:
+            # The kernel stamps when and by whom, so a replayed request is identical.
+            if isinstance(payload.get("bank"), dict):
+                raw["bank"] = {"since": now, **payload["bank"]}
+            if isinstance(payload.get("obviated"), dict):
+                raw["obviated"] = {**payload["obviated"], "at": now, "by_actor": self._actor}
         data = self._validated(raw)
+        # A banked task is parked and an obviated one is cancelled; the record never
+        # outlives its state. Saying otherwise is refused, and leaving the state
+        # (resume, reopen, done) drops the record.
+        for held, state in (("bank", "parked"), ("obviated", "cancelled")):
+            if data.get(held) is not None and data["status"] != state:
+                if action in {"create", "update"} and payload.get(held) is not None:
+                    invalid(f"A task can carry {held} only while it is {state}")
+                data[held] = None
         if data["status"] == "completed" and not data["completed_at"]:
             data["completed_at"] = now
         elif data["status"] != "completed":
@@ -2798,6 +2812,18 @@ class Store:
         from . import views
 
         return views.agenda(self, workspace, now=now, days=days, scope=scope, context=context, deadlines=deadlines, day_zone=day_zone)
+
+    def bank(self, workspace, *, now=None, due=False, scope=None, project=None):
+        """Banked tasks and why each is due for another look. See views.bank."""
+        from . import views
+
+        return views.bank(self, workspace, now=now, due=due, scope=scope, project=project)
+
+    def bank_pick(self, workspace, *, now=None, fit=None, scope=None, project=None, move=None, limit=5):
+        """Best banked candidates for spare capacity. See views.bank_pick."""
+        from . import views
+
+        return views.bank_pick(self, workspace, now=now, fit=fit, scope=scope, project=project, move=move, limit=limit)
 
     def explore(self, workspace, goal_id=None, *, now=None, scope=None):
         """The conditions behind a goal (or every goal): what is met, what is next,

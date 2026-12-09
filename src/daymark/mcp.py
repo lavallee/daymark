@@ -49,7 +49,7 @@ _ACTIONS = [
     "done", "skip", "cancel", "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim",
     "release", "take", "note", "wait", "resume", "defer", "block", "unblock", "forget",
     "focus", "unfocus", "move", "assess", "use_profile", "restore_profile", "remind",
-    "ask", "answer", "followup", "seen",
+    "ask", "answer", "followup", "seen", "park", "intake", "triage", "bank", "bank_keep", "obviate",
 ]  # fmt: skip
 
 TOOLS = [
@@ -63,7 +63,7 @@ TOOLS = [
         "name": "daymark_view",
         "annotations": {"readOnlyHint": True},
         "description": 'json=data. scope ""=unscoped. show id/source/forecast. ready project/explain. agenda local_day. '
-        "find source+scope. advise set/drop. profiles strategy. watch id/after/by. inbox/digest by=actor.",
+        "find source+scope. bank mode,fit,move. advise set/drop. profiles strategy. watch id/after/by. inbox/digest by=actor.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -84,10 +84,13 @@ TOOLS = [
                         "projects",
                         "plan",
                         "roadmap",
+                        "bank",
                         "goals",
                         "goal",
                     ],
                 },
+                "mode": {"type": "string", "enum": ["list", "due", "pick"]},
+                "fit": {"type": "integer", "minimum": 1, "maximum": 1440},
                 "id": {"type": "string"},
                 "text": {"type": "string"},
                 "brief": {"type": "boolean"},
@@ -164,7 +167,8 @@ TOOLS = [
         "name": "daymark_act",
         "description": "note/done/release:text. wait:on/until. defer:until. block/unblock:on. "
         "take:no id. move:stage,place=after:ID|before:ID|first|last. assess:state/text. "
-        "remind:when,recipient. ask:text,recipient,set,choice=rec. answer:text/choice,question_key. followup:text,when=2h. use_profile:id/set/drop. restore_profile:id+expected_version.",
+        "remind:when,recipient. intake:text=title,project,disposition=bank. triage:disposition,stage. "
+        "bank:recheck_after,about. bank_keep. obviate:by,evidence. ask:text,recipient,set,choice=rec. answer:text/choice,question_key. followup:text,when=2h. use_profile:id/set/drop. restore_profile:id+expected_version.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -191,6 +195,11 @@ TOOLS = [
                 },
                 "stage": {"type": "string"},
                 "place": {"type": "string"},
+                "by": {"type": "string"},
+                "evidence": {"type": "string"},
+                "about": {"type": "array", "items": {"type": "string"}},
+                "recheck_after": {"type": "string"},
+                "disposition": {"type": "string", "enum": ["accept", "icebox", "dismiss", "bank"]},
                 "op": _OP,
             },
             "required": ["action"],
@@ -252,6 +261,7 @@ _VIEW_ARGS = {
     "find": {"source", "text", "limit", "after", "kind", "status", "scope", "claimed", "archived"},
     "plan": {"id", "by"},
     "roadmap": {"id"},
+    "bank": {"mode", "fit", "scope", "project", "move", "limit"},
     "projects": {"scope"},
     "goal": {"id"},
 }
@@ -280,6 +290,12 @@ _ACT_ARGS = {
     "assess": {"state", "text"},
     "claim": {"minutes"},
     "move": {"stage", "place"},
+    "park": {"text", "expected_version", "review_token"},
+    "intake": {"text", "project", "disposition", "recheck_after"},
+    "triage": {"disposition", "stage", "recheck_after", "text"},
+    "bank": {"recheck_after", "about", "text", "expected_version"},
+    "bank_keep": {"recheck_after", "text", "expected_version"},
+    "obviate": {"by", "evidence"},
 }
 
 
@@ -329,6 +345,7 @@ def _validate_arguments(name, args):
             "ask": ("text", "recipient"), "followup": ("text", "when"),
             "restore_profile": ("expected_version",),
             "defer": ("until",), "block": ("on",), "unblock": ("on",), "assess": ("state",),
+            "intake": ("text", "project"), "obviate": ("by", "evidence"),
         }.get(verb, ())
         allowed = _ACT_ARGS.get(verb, set()) | {"action", "op"}
         if verb in {"accept", "dismiss", "forget", "undo", "wait", "resume", "restore_profile"} and "expected_version" in args:
@@ -338,7 +355,7 @@ def _validate_arguments(name, args):
         if verb == "use_profile":
             if not any(args.get(key) for key in ("id", "set", "drop")):
                 raise DomainError("invalid", "use_profile requires a name in id, set or drop")
-        elif verb not in {"take", "seen"}:
+        elif verb not in {"take", "seen", "intake"}:
             if "id" not in args:
                 raise DomainError("invalid", "missing argument id")
             allowed.add("id")
@@ -426,7 +443,12 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
                 )
                 or render.EMPTY_TAKE
             )
-        action, id, op = args.get("action"), args["id"], args.get("op")
+        action, id, op = args.get("action"), args.get("id"), args.get("op")
+        if action == "intake":
+            return tasks.intake(
+                args["text"], args["project"], bank=args.get("disposition") == "bank",
+                recheck_after=args.get("recheck_after"), op=op,
+            )
         if action == "note":
             item = tasks.note(id, args["text"], op=op)
         elif action in {"accept", "dismiss", "forget", "undo", "unarchive", "resume"}:
@@ -460,6 +482,30 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
             item = tasks.claim(id, minutes=args.get("minutes", 60), op=op)
         elif action == "move":
             item = tasks.move(id, stage=args.get("stage"), op=op, **_place(args.get("place")))
+        elif action == "park":
+            item = tasks.park(id, note=args.get("text"), op=op, expected_version=args.get("expected_version"),
+                              review_token=args.get("review_token"))
+        elif action == "triage":
+            choice = args.get("disposition")
+            item = tasks.triage(
+                id, accept=choice == "accept", icebox=choice == "icebox", dismiss=choice == "dismiss",
+                bank=choice == "bank", stage=args.get("stage"), recheck_after=args.get("recheck_after"),
+                note=args.get("text"), op=op,
+            )
+        elif action == "bank":
+            item = tasks.bank(id, recheck_after=args.get("recheck_after"), about=args.get("about"),
+                              note=args.get("text"), op=op, expected_version=args.get("expected_version"))
+        elif action == "bank_keep":
+            item = tasks.bank_keep(id, recheck_after=args.get("recheck_after"), note=args.get("text"), op=op,
+                                   expected_version=args.get("expected_version"))
+        elif action == "obviate":
+            item = tasks.obviate(id, by=args["by"], evidence=args["evidence"], op=op)
+            if "proposal" in item:
+                return StructuredView(
+                    {"proposal": render.compact(item["proposal"]), "target": item["target"]},
+                    text=f"Proposed {item['proposal']['id']}: {item['proposal']['title']}. "
+                    "No standing bank.obviate grant, so a decider must accept it.",
+                )
         else:
             item = getattr(tasks, action)(id, op=op)
         return item

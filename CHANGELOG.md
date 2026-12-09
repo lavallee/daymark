@@ -2,6 +2,34 @@
 
 Changes are recorded here using semantic versions. Until 1.0, review release notes carefully before upgrading an embedded application or stored database.
 
+## [0.12.0] - 2026-12-09
+
+- Add the bank: `daymark bank ID [--recheck-after D] [--about REF]`,
+  `intake --bank`, and `triage --bank` park low-priority, no-action-needed work
+  with a distinct `bank` record (decision A30), so it never clogs `ready`,
+  `agenda`, `inbox`, `whose_move`, `explore` frontier work or the product
+  triage and roadmap lanes. `agenda` and `prime` report only a `banked` count;
+  `resume` un-banks. `daymark bank pick [--fit MINUTES] [--scope S] [--project P]
+  [--move agent|person] [--limit N]` returns candidates by priority through the
+  `time-fit` strategy and never writes. `bank list [--due]` and `bank keep ID`
+  recheck by event: a passed `recheck_after`, or a change in state of anything the
+  task depends on, advances, or was banked `--about`. There is no default timer.
+- Add `daymark obviate ID --by REF --evidence TEXT`: cancel work something else
+  made unnecessary, with a structured `obviated` record (reason, link to a
+  Daymark ID or URI, evidence, actor) shown by `show`; `reopen` restores it. An
+  actor with a standing `bank.obviate` grant acts directly; anyone else files a
+  proposal "Obviate X" that a decider's `accept` applies.
+- MCP `daymark_act` gains `park`, `intake`, `triage`, `bank`, `bank_keep` and
+  `obviate`; `daymark_view` gains `bank` (`mode` list, due or pick). HTTP gains
+  `GET /v1/bank` and `GET /v1/grants/match`. `--read-only` MCP sessions still
+  expose reads only. The MCP tool-definition size budget rises from 6,500 to
+  7,200 characters.
+- Fix the maintenance ritual: `to_reassess` read a `goals` list that `explore`
+  never returns, so it was always empty. It now names the conditions whose
+  advancing work finished since they were last assessed.
+- Stored task records gain `bank` and `obviated` fields (null when unused);
+  databases upgrade in place.
+
 ## [0.11.0] - 2026-12-08
 
 - Add Product Management layer: `product` project preset (parked `triage`,
