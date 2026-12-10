@@ -128,8 +128,9 @@ shows what is worth a look because a linked record changed or a date passed;
 `bank keep ID` records that you looked. `resume ID` un-banks. When something
 else made a task unnecessary, `daymark obviate ID --by REF --evidence TEXT`
 (REF is a Daymark ID or a URI such as a commit or message). With a standing
-`bank.obviate` grant it closes the task; without one it files a proposal for a
-decider. Only a person can issue the grant; you cannot grant it to yourself.
+`bank.obviate` grant it closes the task; without one it files a proposal that
+only a person, or an actor holding the grant, can accept. Only a person can
+issue the grant; you cannot grant it to yourself.
 Never obviate without evidence you can cite; `reopen` puts the task back as it
 was. `find` still returns banked tasks (marked `banked`) and an `@mention` on
 one still reaches the inbox; both are deliberate.

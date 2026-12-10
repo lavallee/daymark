@@ -97,7 +97,7 @@ def test_workspace_is_resolved_only_from_server_mapping(boundary):
     assert engine.calls == [
         (
             ("one", "op-1", "create", {"title": "synthetic"}),
-            {"expected_version": 0, "actor": "actor\nsynthetic-log-principal"},
+            {"expected_version": 0, "actor": "actor\nsynthetic-log-principal", "authenticated": True},
         )
     ]
     assert (

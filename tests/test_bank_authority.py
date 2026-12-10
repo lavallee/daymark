@@ -190,3 +190,152 @@ def test_recheck_sees_an_event_driven_change_and_a_synced_one():
     due = at(replica, "sam", LATER).bank_list(due=True)
     assert [x["id"] for x in due] == ["dep"]
     assert "blocker" in due[0]["due_because"][0]
+
+
+# -- Round 3 (daymark#16): bootstrap, acceptance and recheck edges
+
+
+def _post(server, token, action, payload, expected_version=0, op=None):
+    body = {"operation_id": op or f"{token}-{action}-{payload.get('id')}", "action": action,
+            "payload": payload, "expected_version": expected_version}
+    return server.post("/v1/operations", json=body, headers={"Authorization": f"Bearer {token}"})
+
+
+def test_over_http_no_token_bound_caller_bootstraps_the_first_person():
+    auth = {"c": {"workspace": WS, "principal": "courier"}}
+    with closing(Store(":memory:")) as store, TestClient(create_app(store, auth)) as server:
+        local = at(store, "courier")
+        local.actor_add("courier", type="agent", id="courier")
+        created = _post(server, "c", "create", {"id": "boss", "kind": "actor", "title": "Boss", "actor_type": "person"})
+        assert created.status_code == 403, created.text
+        become = _post(server, "c", "identify", {"id": "courier", "actor_type": "person"},
+                       expected_version=version(local, "courier"))
+        assert become.status_code == 403, become.text
+        batch = server.post("/v1/operations/batch", headers={"Authorization": "Bearer c"}, json={"operations": [
+            {"operation_id": "b1", "action": "create", "expected_version": 0,
+             "payload": {"id": "boss", "kind": "actor", "title": "Boss", "actor_type": "person"}}]})
+        assert batch.status_code == 200 and not batch.json()["results"][0]["ok"], batch.text
+        assert local.actors(type="person") == []
+        # The same caller, acting locally, may register the first person.
+        local.actor_add("Sam", type="person", id="sam")
+        assert [a["id"] for a in local.actors(type="person")] == ["sam"]
+
+
+def test_a_person_over_http_cannot_create_a_person_either():
+    auth = {"l": {"workspace": WS, "principal": "lead"}}
+    with closing(Store(":memory:")) as store, TestClient(create_app(store, auth)) as server:
+        _store, lead, _courier = team(store)
+        created = _post(server, "l", "create", {"id": "robin", "kind": "actor", "title": "Robin", "actor_type": "person"})
+        assert created.status_code == 403, created.text
+        promoted = _post(server, "l", "identify", {"id": "courier", "actor_type": "person"},
+                         expected_version=version(lead, "courier"))
+        assert promoted.status_code == 403, promoted.text
+        assert [a["id"] for a in lead.actors(type="person")] == ["lead"]
+
+
+def test_http_import_cannot_create_a_person():
+    auth = {"l": {"workspace": WS, "principal": "lead"}}
+    source, _lead, _courier = team()
+    snapshot = source.export(WS)
+    snapshot["entities"] = [e for e in snapshot["entities"] if e["id"] == "lead"]
+    snapshot["events"] = [e for e in snapshot["events"] if e["entity_id"] == "lead"]
+    snapshot["operations"] = []
+    with closing(Store(":memory:")) as store, TestClient(create_app(store, auth)) as server:
+        body = {"operation_id": "imp-person", "snapshot": snapshot, "expected_version": 0}
+        refused = server.post("/v1/import", json=body, headers={"Authorization": "Bearer l"})
+        assert refused.status_code == 403, refused.text
+        assert store.list(WS, kind="actor") == []
+
+
+def test_archiving_the_sole_person_leaves_a_local_way_back():
+    store, lead, courier = team()
+    lead.archive("lead")
+    assert lead.actors(type="person") == []
+    restored = courier.unarchive("lead")  # local: restore the archived person
+    assert restored["archived"] is False
+    lead.actor_add("Robin", type="person", id="robin")  # and lead is a person again
+    lead.archive("lead")
+    at(store, "robin").archive("robin")
+    courier.actor_add("Sam", type="person", id="sam")  # local bootstrap: no active person
+    assert [a["id"] for a in courier.actors(type="person")] == ["sam"]
+    # Archived names stay reserved for people.
+    with pytest.raises(DomainError):
+        courier.actor_add("Squatter", type="agent", id="squat", aliases=["robin"])
+
+
+def test_over_http_an_archived_sole_person_is_not_a_bootstrap_door():
+    auth = {"c": {"workspace": WS, "principal": "courier"}}
+    with closing(Store(":memory:")) as store, TestClient(create_app(store, auth)) as server:
+        _store, lead, _courier = team(store)
+        lead.archive("lead")
+        created = _post(server, "c", "create", {"id": "boss", "kind": "actor", "title": "Boss", "actor_type": "person"})
+        assert created.status_code == 403, created.text
+        restored = _post(server, "c", "update", {"id": "lead", "archived": False},
+                         expected_version=store.get(WS, "lead")["version"])
+        assert restored.status_code == 403, restored.text
+        assert store.get(WS, "lead")["archived"] is True
+
+
+def test_accepting_an_obviation_proposal_needs_a_person_or_the_grant():
+    store, lead, courier = team()
+    lead.actor_add("helper", type="agent", id="helper")
+    helper = at(store, "helper")
+    lead.add("Old", id="old")
+    filed = courier.obviate("old", by="https://example.test/x", evidence="Gone")
+    proposal = filed["proposal"]["id"]
+    assert store.decision_access(WS, "courier")["policy_allows"]  # deciders: [] admits any writer
+    for agent in (courier, helper):
+        with pytest.raises(DomainError) as refused:
+            agent.accept(proposal)
+        assert refused.value.code == "forbidden"
+    assert lead.show("old")["entity"]["status"] == "open"
+    # An ordinary proposal is unaffected: the general decider policy still admits any writer.
+    plain = courier.propose("Plain idea")
+    assert helper.accept(plain["id"])["status"] == "open"
+    lead.grant_add("bank.obviate", grantee="helper")
+    helper.accept(proposal)
+    assert lead.show("old")["entity"]["obviated"]["by"] == "https://example.test/x"
+
+
+def test_a_person_accepts_an_obviation_proposal_without_a_grant():
+    _store, lead, courier = team()
+    lead.add("Old", id="old")
+    filed = courier.obviate("old", by="https://example.test/x", evidence="Gone")
+    lead.accept(filed["proposal"]["id"])
+    assert lead.show("old")["entity"]["status"] == "cancelled"
+
+
+def test_undo_refuses_an_obviation_whose_link_no_longer_resolves():
+    store, lead, courier = team()
+    lead.add("Old", id="old")
+    lead.add("Replacement", id="replacement")
+    lead.grant_add("bank.obviate", grantee="courier")
+    courier.obviate("old", by="replacement", evidence="Replaced")
+    lead.reopen("old")
+    store.execute(WS, "drop-replacement", "delete", {"id": "replacement"},
+                  expected_version=version(lead, "replacement"), actor="lead")
+    with pytest.raises(DomainError) as refused:
+        courier.undo("old")
+    assert refused.value.code == "invalid"
+    assert lead.show("old")["entity"]["status"] == "open"
+
+
+def test_synced_banking_does_not_count_older_local_events_as_triggers():
+    # Wall clock throughout: events are stamped when written, and so is the bank record here.
+    replica = Store(":memory:")
+    local = at(replica, "sam", None)
+    local.add("Blocker", id="blocker")
+    local.add("Waits", id="dep", depends_on=["blocker"])
+    primary = Store(":memory:")
+    primary.sync_push(WS, replica.sync_pull(WS))
+    at(primary, "sam", None).bank("dep")  # banked on the primary, after the local events
+    replica.sync_push(WS, primary.sync_pull(WS))  # arrives with no local bank event
+    assert replica.get(WS, "dep")["bank"]
+    assert local.bank_list(due=True) == []
+    # A local change after the banking still counts, even one that returns to the baseline
+    # (done, then reopened), which only the event history can show.
+    local.done("blocker")
+    local.reopen("blocker")
+    due = local.bank_list(due=True)
+    assert [x["id"] for x in due] == ["dep"]
+    assert "blocker" in due[0]["due_because"][0]

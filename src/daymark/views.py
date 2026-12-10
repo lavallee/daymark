@@ -687,8 +687,24 @@ def _banked_rows(store, workspace):
     return [x for x in found if x.get("bank")]
 
 
-def _bank_baseline(store, workspace, item) -> int:
-    """The event number of the task's latest bank or keep: the start of its current record's run."""
+def _instant(value):
+    """An event or record timestamp as an aware instant, or None when it does not parse."""
+    try:
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _bank_baseline(store, workspace, item):
+    """Where the task's current bank record starts: ``(seq, None)`` for the event of its
+    latest bank or keep, or ``(0, instant)`` when no local event wrote that record.
+
+    A record that arrived by sync has no local event, so the record's own time (when it
+    was kept, else when it was banked) is the baseline: only local events after it count.
+    Without that fallback every older local event, creation included, would look like a
+    change since banking.
+    """
     rows = store.db.execute(
         "SELECT seq, after_data FROM daymark_events WHERE workspace=? AND entity_id=? ORDER BY seq DESC",
         (workspace, item["id"]),
@@ -699,7 +715,10 @@ def _bank_baseline(store, workspace, item) -> int:
         if not data or data.get("bank") != item["bank"]:
             break
         baseline = seq
-    return baseline
+    if baseline:
+        return baseline, None
+    record = item["bank"]
+    return 0, _instant(record.get("checked_at") or record["since"])
 
 
 def _state_changes(store, workspace, ref, baseline) -> list[str]:
@@ -707,12 +726,18 @@ def _state_changes(store, workspace, ref, baseline) -> list[str]:
 
     Every state-changing event counts, so a task done and then reopened is still a change.
     """
+    seq, mark = baseline
     moved = []
     rows = store.db.execute(
-        "SELECT before_data, after_data FROM daymark_events WHERE workspace=? AND entity_id=? AND seq>? ORDER BY seq",
-        (workspace, ref, baseline),
+        "SELECT before_data, after_data, created_at FROM daymark_events "
+        "WHERE workspace=? AND entity_id=? AND seq>? ORDER BY seq",
+        (workspace, ref, seq),
     ).fetchall()
-    for before, after in rows:
+    for before, after, created_at in rows:
+        if mark is not None:
+            at = _instant(created_at)
+            if at is None or at <= mark:
+                continue
         was = watch_state(json.loads(before)) if before else "missing"
         now_state = watch_state(json.loads(after)) if after else "missing"
         if was != now_state:

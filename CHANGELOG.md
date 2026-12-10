@@ -52,6 +52,18 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
   import and `sync push` keep local trust. Bank recheck also compares each
   link's saved state with its current one, so a change that arrived by sync
   (which writes no events) still makes a banked task due (decision A30 amended).
+- Third review round (daymark#16): a token-bound HTTP caller can no longer
+  register the first person, become a person, create one or import a new one;
+  bootstrap is local (CLI or library) only, and `Store.execute`/`batch` gain
+  `authenticated` for the HTTP service to set. Archived person actors are not
+  people for either check, so when none is active a local caller may restore an
+  archived one or register a new one. Accepting an obviation proposal needs a
+  person or a `bank.obviate` grant holder, even with an empty decider list.
+  `undo` that would reinstate an obviation refuses a link that no longer
+  resolves. A bank record that arrived by sync rechecks from its own
+  `since`/`checked_at` instead of counting every older local event. Known
+  limit: a synced change that returns to the watched state is not detected
+  (decision A30 amended).
 
 ## [0.11.0] - 2026-12-08
 

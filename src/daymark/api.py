@@ -203,6 +203,7 @@ def create_router(store: Any) -> APIRouter:
             principal_payload(body, actor),
             expected_version=body.expected_version,
             actor=actor.principal,
+            authenticated=True,
         )
 
     @router.post("/operations/batch", operation_id="daymark_v1_batch")
@@ -226,6 +227,7 @@ def create_router(store: Any) -> APIRouter:
             operations,
             atomic=body.atomic,
             actor=actor.principal,
+            authenticated=True,
             request_id=body.request_id,
             request=body.request,
         )

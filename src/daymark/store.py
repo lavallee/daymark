@@ -144,6 +144,8 @@ class Store:
         self._lock = threading.RLock()
         self._actor = None  # Who is acting in the current execute; recorded on its events.
         self._obviation_authority = None  # Set only while an accepted proposal closes its target.
+        # True while a token-bound (HTTP) principal is acting: it may never create or become a person.
+        self._authenticated = False
         try:
             if require_existing and not self._has_schema():
                 raise DomainError(
@@ -998,22 +1000,29 @@ class Store:
             raise DomainError("not_found", "No reversible configuration operation with that ID")
         return {"value": receipt["before"], "version": receipt["result"]["version"]}
 
-    def execute(self, workspace, operation_id, action, payload, expected_version=None, actor=None):
+    def execute(
+        self, workspace, operation_id, action, payload, expected_version=None, actor=None, *, authenticated=False
+    ):
         """Apply one operation. ``actor`` names who is acting; it is recorded on the
-        resulting events and checked against the workspace policy for decisions."""
+        resulting events and checked against the workspace policy for decisions.
+
+        ``authenticated`` says ``actor`` is a principal bound to a credential (the HTTP
+        service passes it); such a caller may never create or become a person. A local
+        caller (CLI, library) states its own name and may register a workspace's first person."""
         if not isinstance(payload, dict):
             invalid("Payload must be an object")
         if actor is not None and (not isinstance(actor, str) or not 1 <= len(actor) <= 200):
             invalid("Actor must be a short name")
         with self._transaction():
-            self._actor = actor
+            self._actor, self._authenticated = actor, bool(authenticated)
             try:
                 return self._execute(workspace, operation_id, action, payload, expected_version)
             finally:
-                self._actor = None
+                self._actor, self._authenticated = None, False
 
     def batch(
-        self, workspace, operations, *, atomic=True, actor=None, request_id=None, request=None
+        self, workspace, operations, *, atomic=True, actor=None, request_id=None, request=None,
+        authenticated=False,
     ):
         """Apply up to 100 operations in one transaction, each with its own operation
         ID and expected version, and replayed by that ID like a single operation.
@@ -1030,6 +1039,8 @@ class Store:
         request returns the recorded result and writes nothing; with a different
         request it is refused with ``conflict``. Use it when the operations are derived
         from state that may change between an attempt and its retry.
+
+        ``authenticated`` means the same as for ``execute``.
         """
         if not isinstance(operations, list) or not 1 <= len(operations) <= 100:
             invalid("A batch holds 1 to 100 operations")
@@ -1073,7 +1084,7 @@ class Store:
                     )
                     if replay is not None:
                         return {**replay, "replayed": True}
-                self._actor = actor
+                self._actor, self._authenticated = actor, bool(authenticated)
                 try:
                     for operation in operations:
                         name = "daymark_" + uuid.uuid4().hex
@@ -1112,7 +1123,7 @@ class Store:
                             }
                         )
                 finally:
-                    self._actor = None
+                    self._actor, self._authenticated = None, False
                 outcome = {"committed": True, "results": results}
                 if request_id is not None:
                     self._record(workspace, request_id, digest, outcome)
@@ -1335,6 +1346,17 @@ class Store:
                     require_visible_proposal(before)
                     raw["status"] = "waiting" if before["waiting_on"] else "open"
                     pending_obviation = self._obviation_request(workspace, before)
+                    if pending_obviation and not (
+                        self._is_person(workspace, self._actor)
+                        or self._holds_grant(workspace, OBVIATE_SCOPE, self._actor, now)
+                    ):
+                        # The decider policy says who decides; accepting an obviation also
+                        # closes a task, so it needs the obviation authority (decision A30).
+                        raise DomainError(
+                            "forbidden",
+                            "Accepting an obviation proposal needs a person or a standing bank.obviate grant",
+                            ["Leave it for a person, or ask one to grant bank.obviate."],
+                        )
                     if pending_obviation:
                         # Accepting is the authority: the target closes in this transaction,
                         # on every surface, and the proposal is done with it.
@@ -1521,11 +1543,23 @@ class Store:
         return {n for n in (record["id"], record["title"], record.get("messaging_principal"),
                             *(record.get("aliases") or ())) if n}
 
+    def _active_people(self, workspace):
+        """Unarchived person actors: the ones whose names make their bearer a person."""
+        return [a for a in self.list(workspace, kind="actor") if a.get("actor_type") == "person"]
+
     def _guard_actor(self, workspace, before, after):
-        """Who may write an actor record. Agent and service records stay open to anyone,
-        unless they would take on a person's name. Creating, changing or removing a person
-        needs an acting identity that is already a person; the one exception is bootstrap,
-        where a workspace with no person (archived ones included) registers its first."""
+        """Who may write an actor record (decision A30).
+
+        Agent and service records stay open to anyone, unless they would take on a
+        person's name (archived people's names included: they stay reserved). Creating,
+        changing or removing a person needs an acting identity that is an active person.
+
+        A token-bound caller (``authenticated``) may never create or become a person,
+        whoever it is. Bootstrap and recovery are local only: while a workspace has no
+        active person, a local caller may write a person record, to register the first
+        person or to restore an archived one. "Person" means the same in both checks:
+        an unarchived person actor.
+        """
         record = after or before
         if not record or record["kind"] != "actor":
             return
@@ -1536,15 +1570,30 @@ class Store:
         claims = (self._actor_names(after) - self._actor_names(before)) & person_names
         if not (was_person or becomes_person or claims):
             return
+        if self._authenticated and becomes_person and not was_person:
+            raise DomainError(
+                "forbidden",
+                "A token-bound caller cannot create a person or make an actor one",
+                ["Register people locally (CLI or library), as a person or, for the first one, as anyone."],
+            )
         if self._is_person(workspace, self._actor):
             return
-        if becomes_person and not was_person and not claims and not person_names:
-            return  # Bootstrap: the workspace's first person.
+        if not self._authenticated and becomes_person and not claims and not self._active_people(workspace):
+            return  # Local bootstrap or recovery: no active person, so register or restore one.
         raise DomainError(
             "forbidden",
             "Only a registered person may create or change a person, or give an actor a person's name",
-            ["Agent and service actors register freely; a person registers other people."],
+            ["Agent and service actors register freely; a person registers other people.",
+             "With no active person, a local caller may register the first or restore an archived one."],
         )
+
+    def _require_obviation_link(self, workspace, by):
+        """An obviation's link is an existing Daymark ID or a URI with a scheme."""
+        exists = self.db.execute(
+            "SELECT 1 FROM daymark_entities WHERE workspace=? AND id=?", (workspace, by)
+        ).fetchone()
+        if not exists and not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", by):
+            invalid("The link must be an existing Daymark ID or a URI with a scheme")
 
     def _obviate(self, workspace, raw, before, payload, now):
         """The single place an obviation is recorded: authority, link, evidence, then the prior state."""
@@ -1565,11 +1614,7 @@ class Store:
                 "Obviating needs a standing bank.obviate grant or an accepted proposal",
                 ["daymark obviate files a proposal when you hold no grant."],
             )
-        exists = self.db.execute(
-            "SELECT 1 FROM daymark_entities WHERE workspace=? AND id=?", (workspace, by)
-        ).fetchone()
-        if not exists and not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", by):
-            invalid("The link must be an existing Daymark ID or a URI with a scheme")
+        self._require_obviation_link(workspace, by)
         live_bank = before.get("bank") if before["status"] == "parked" else None
         raw.update(
             status="cancelled",
@@ -2372,14 +2417,15 @@ class Store:
         # Undo is not a side door: bringing back a person, or an obviation, needs the same
         # authority as writing it fresh, checked against the identity acting now.
         self._guard_actor(workspace, current, restored)
-        if restored.get("obviated") and restored["obviated"] != (current or {}).get("obviated") and not (
-            self._holds_grant(workspace, OBVIATE_SCOPE, self._actor, now)
-        ):
-            raise DomainError(
-                "forbidden",
-                "Undo would reinstate an obviation; that needs a standing bank.obviate grant",
-                ["Ask a person to obviate it again, or file a proposal with daymark obviate."],
-            )
+        if restored.get("obviated") and restored["obviated"] != (current or {}).get("obviated"):
+            if not self._holds_grant(workspace, OBVIATE_SCOPE, self._actor, now):
+                raise DomainError(
+                    "forbidden",
+                    "Undo would reinstate an obviation; that needs a standing bank.obviate grant",
+                    ["Ask a person to obviate it again, or file a proposal with daymark obviate."],
+                )
+            # The same link check as obviating fresh: a link that no longer resolves is refused.
+            self._require_obviation_link(workspace, restored["obviated"]["by"])
         if current:
             # Notes are append-only and a claim belongs to its holder: undo keeps both.
             restored.update(
@@ -2704,7 +2750,8 @@ class Store:
 
         ``actor`` is the authenticated identity of a remote caller (HTTP passes it always).
         With one, a snapshot carrying an obviated record needs that actor to be a person, and
-        one carrying a person actor needs a person too unless the workspace has none yet.
+        one carrying a person actor is refused unless that record is already a person here:
+        a token-bound caller never creates a person, not even the first one.
         Without one (local CLI or library use) the caller is trusted: local identity is
         self-asserted anyway, as for sync push (decision A30).
         """
@@ -2717,17 +2764,18 @@ class Store:
             if expected_version != 0:
                 raise DomainError("conflict", "Import merge requires version zero")
             validate_snapshot_envelope(snapshot, workspace)
-            if actor is not None and not self._is_person(workspace, actor):
+            if actor is not None:
                 records = [e for e in snapshot.get("entities", []) if isinstance(e, dict)]
-                has_person = any(a.get("actor_type") == "person"
-                                 for a in self.list(workspace, kind="actor", include_archived=True))
-                if any(e.get("obviated") for e in records) or (
-                    has_person and any(e.get("kind") == "actor" and e.get("actor_type") == "person" for e in records)
-                ):
+                known = {a["id"] for a in self.list(workspace, kind="actor", include_archived=True)
+                         if a.get("actor_type") == "person"}
+                if any(e.get("kind") == "actor" and e.get("actor_type") == "person" and e.get("id") not in known
+                       for e in records):
                     raise DomainError(
                         "forbidden",
-                        "Importing an obviated record or a person needs a registered person",
+                        "A token-bound caller cannot import a new person; register people locally",
                     )
+                if any(e.get("obviated") for e in records) and not self._is_person(workspace, actor):
+                    raise DomainError("forbidden", "Importing an obviated record needs a registered person")
             seen = set()
             for raw in snapshot.get("entities", []):
                 data = self._validated(raw)

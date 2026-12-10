@@ -1429,7 +1429,7 @@ Projects (as plain or as structured as the work needs)
   daymark bank ID [--recheck-after D] [--about REF]   park low-priority work out of every view; resume ID un-banks (no timer)
   daymark bank pick [--fit MIN] [--project P] [--move agent|person]   spare-capacity candidates, read-only; claim ID takes one
   daymark bank list [--due] / bank keep ID   due = date passed or a linked record changed since banking
-  daymark obviate ID --by REF --evidence TEXT   close work made unnecessary; a person-issued bank.obviate grant acts, else it proposes; reopen restores
+  daymark obviate ID --by REF --evidence TEXT   close work made unnecessary; a person-issued bank.obviate grant acts, else it proposes (a person or grant holder accepts); reopen restores
   daymark roadmap P   product roadmap: triage queue, Now/Next/Later horizons, initiatives and releases
   Add stages, types, fields or milestones only when the person asks for them.
 Dates D: 2030-04-03, 2030-04-03T09:00, today, tomorrow, fri, +3d, +2w, +1m ("fri 09:00").
