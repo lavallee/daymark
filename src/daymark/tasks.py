@@ -764,6 +764,32 @@ class Tasks:
             op=op,
         )
 
+    def actor_identify(
+        self, id, *, type=None, name=None, aliases=None, principal=None, op=None, expected_version=None
+    ):
+        """Change who an actor is: its type, display name, aliases or messaging principal.
+
+        These are the fields a person is recognised by, so they change only here, never by a
+        plain edit. Anyone may re-identify an agent or service; a person record, making an
+        actor a person, or taking a person's name needs a registered person (decision A30).
+        """
+        fields = {}
+        if type is not None:
+            if type not in {"person", "agent", "service"}:
+                raise DomainError("invalid", "Actor type must be person, agent or service")
+            fields["actor_type"] = type
+        if name is not None:
+            if not isinstance(name, str) or not name.strip():
+                raise DomainError("invalid", "An actor needs a display name")
+            fields["title"] = name.strip()
+        if aliases is not None:
+            fields["aliases"] = list(aliases)
+        if principal is not None:
+            fields["messaging_principal"] = principal or None
+        if not fields:
+            raise DomainError("invalid", "Name what changes: type, name, aliases or principal")
+        return self._act(id, "identify", fields, op=op, expected_version=expected_version)
+
     def workspace_fields(self):
         """List workspace-level typed field declarations (K3)."""
         return self.engine.workspace_fields(*self._ws)

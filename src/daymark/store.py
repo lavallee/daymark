@@ -22,6 +22,7 @@ from pydantic import ValidationError
 
 from . import __version__, cursors, outbox, plans, project_feed, ranks
 from .models import (
+    ACTOR_IDENTITY,
     OBVIATE_METADATA,
     OBVIATE_SCOPE,
     DomainError,
@@ -1296,6 +1297,10 @@ class Store:
                         "Identity, provenance, scheduler, note, claim and order fields "
                         "change only through their own actions"
                     )
+                if before["kind"] == "actor" and any(
+                    k in ACTOR_IDENTITY and v != before.get(k) for k, v in payload.items()
+                ):
+                    invalid("An actor's type, name, aliases and principal change only through the identify action")
                 if payload.get("status", before["status"]) != before["status"] and "proposed" in {
                     payload["status"],
                     before["status"],
@@ -1339,6 +1344,12 @@ class Store:
                             "at": now, "author": self._actor, "text": pending_obviation["note"]}]
             elif action == "obviate":
                 self._obviate(workspace, raw, before, payload, now)
+            elif action == "identify":
+                if before["kind"] != "actor":
+                    invalid("Only an actor has an identity to change")
+                if set(payload) - {"id", *ACTOR_IDENTITY}:
+                    invalid("Identify changes only actor_type, title, aliases and messaging_principal")
+                raw.update({k: v for k, v in payload.items() if k != "id"})
             elif action in {"complete", "cancel", "reopen", "archive", "skip", "delete"}:
                 allowed = {"id", "completed_at", "actual_duration_minutes"} if action == "complete" else {"id", "completed_at"}
                 if set(payload) - allowed:
@@ -1426,6 +1437,8 @@ class Store:
             # The kernel stamps when and by whom, so a replayed request is identical.
             raw["bank"] = {"since": now, **payload["bank"]}
         data = self._validated(raw)
+        if action != "note":
+            self._guard_actor(workspace, before, None if action == "delete" else data)
         # A banked task is parked and an obviated one is cancelled; the record never
         # outlives its state. Saying otherwise is refused, and leaving the state
         # (resume, reopen, done) drops the record.
@@ -1500,6 +1513,38 @@ class Store:
             if name in (a["id"], a["title"], a.get("messaging_principal"), *(a.get("aliases") or ()))
         ]
         return bool(found) and all(a.get("actor_type") == "person" for a in found)
+
+    @staticmethod
+    def _actor_names(record):
+        if not record or record["kind"] != "actor":
+            return set()
+        return {n for n in (record["id"], record["title"], record.get("messaging_principal"),
+                            *(record.get("aliases") or ())) if n}
+
+    def _guard_actor(self, workspace, before, after):
+        """Who may write an actor record. Agent and service records stay open to anyone,
+        unless they would take on a person's name. Creating, changing or removing a person
+        needs an acting identity that is already a person; the one exception is bootstrap,
+        where a workspace with no person (archived ones included) registers its first."""
+        record = after or before
+        if not record or record["kind"] != "actor":
+            return
+        was_person = bool(before and before.get("actor_type") == "person")
+        becomes_person = bool(after and after.get("actor_type") == "person")
+        others = [a for a in self.list(workspace, kind="actor", include_archived=True) if a["id"] != record["id"]]
+        person_names = set().union(*(self._actor_names(a) for a in others if a.get("actor_type") == "person"))
+        claims = (self._actor_names(after) - self._actor_names(before)) & person_names
+        if not (was_person or becomes_person or claims):
+            return
+        if self._is_person(workspace, self._actor):
+            return
+        if becomes_person and not was_person and not claims and not person_names:
+            return  # Bootstrap: the workspace's first person.
+        raise DomainError(
+            "forbidden",
+            "Only a registered person may create or change a person, or give an actor a person's name",
+            ["Agent and service actors register freely; a person registers other people."],
+        )
 
     def _obviate(self, workspace, raw, before, payload, now):
         """The single place an obviation is recorded: authority, link, evidence, then the prior state."""
@@ -2059,7 +2104,14 @@ class Store:
             }
 
     def sync_push(self, workspace, bundle):
-        """Apply an incremental sync bundle without silently overwriting diverged records (C10)."""
+        """Apply an incremental sync bundle without silently overwriting diverged records (C10).
+
+        Sync is replication between a person's own stores, not an agent action: records,
+        obviations and person actors included, are validated structurally and carry the
+        trust of the local caller, whose identity is self-asserted anyway (decision A30).
+        It is not exposed over HTTP. It writes no events, so bank recheck also compares
+        each link's saved state with its current one.
+        """
         if not isinstance(bundle, dict) or bundle.get("sync_version") != 1:
             invalid("Invalid sync bundle; expected sync_version=1")
         incoming_ws = bundle.get("workspace")
@@ -2317,6 +2369,17 @@ class Store:
             # Kinds are immutable; imported history cannot be used to change one.
             invalid("History does not match this entity")
         restored = self._validated({**previous, "version": version + 1, "updated_at": now})
+        # Undo is not a side door: bringing back a person, or an obviation, needs the same
+        # authority as writing it fresh, checked against the identity acting now.
+        self._guard_actor(workspace, current, restored)
+        if restored.get("obviated") and restored["obviated"] != (current or {}).get("obviated") and not (
+            self._holds_grant(workspace, OBVIATE_SCOPE, self._actor, now)
+        ):
+            raise DomainError(
+                "forbidden",
+                "Undo would reinstate an obviation; that needs a standing bank.obviate grant",
+                ["Ask a person to obviate it again, or file a proposal with daymark obviate."],
+            )
         if current:
             # Notes are append-only and a claim belongs to its holder: undo keeps both.
             restored.update(
@@ -2635,7 +2698,16 @@ class Store:
                 "operations": operations,
             }
 
-    def import_snapshot(self, workspace, snapshot, *, operation_id, expected_version=None):
+    def import_snapshot(self, workspace, snapshot, *, operation_id, expected_version=None, actor=None):
+        """Merge a snapshot. Import is a restore path, not an agent action, so records are
+        validated structurally and never routed through ``obviate`` or ``identify``.
+
+        ``actor`` is the authenticated identity of a remote caller (HTTP passes it always).
+        With one, a snapshot carrying an obviated record needs that actor to be a person, and
+        one carrying a person actor needs a person too unless the workspace has none yet.
+        Without one (local CLI or library use) the caller is trusted: local identity is
+        self-asserted anyway, as for sync push (decision A30).
+        """
         with self._transaction():
             digest, replay = self._receipt(
                 workspace, operation_id, "import", snapshot, expected_version
@@ -2645,6 +2717,17 @@ class Store:
             if expected_version != 0:
                 raise DomainError("conflict", "Import merge requires version zero")
             validate_snapshot_envelope(snapshot, workspace)
+            if actor is not None and not self._is_person(workspace, actor):
+                records = [e for e in snapshot.get("entities", []) if isinstance(e, dict)]
+                has_person = any(a.get("actor_type") == "person"
+                                 for a in self.list(workspace, kind="actor", include_archived=True))
+                if any(e.get("obviated") for e in records) or (
+                    has_person and any(e.get("kind") == "actor" and e.get("actor_type") == "person" for e in records)
+                ):
+                    raise DomainError(
+                        "forbidden",
+                        "Importing an obviated record or a person needs a registered person",
+                    )
             seen = set()
             for raw in snapshot.get("entities", []):
                 data = self._validated(raw)

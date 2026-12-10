@@ -761,6 +761,9 @@ def bank(store, workspace, *, now=None, due=False, scope=None, project=None):
                 if baseline is None:
                     baseline = _bank_baseline(store, workspace, item)
                 moved = _state_changes(store, workspace, ref, baseline)
+                if not moved and seen[ref] != state(ref):
+                    # Sync push writes records without events: fall back to the saved state.
+                    moved = [seen[ref], state(ref)]
                 if moved:
                     reasons.append(f"{ref} changed since the last look ({moved[0]} to {moved[-1]}; now {state(ref)})")
             if due and not reasons:

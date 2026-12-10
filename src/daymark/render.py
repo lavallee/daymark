@@ -1360,6 +1360,7 @@ Commands (add --json to any for structured output)
               [--after ID] [--parent ID] [--project ID] [--assignee WHO] [--delegate WHO]
               [--waiting-on WHO] [--move person|answer|agent] [--minutes N] [--scope NAME] [--note TEXT]
   daymark actor add "Name" [--type person|agent|service] [--alias A] [--principal P] / actor list
+    actor identify ID [--type T] [--name N] [--alias A] [--principal P]; persons: a person only
   daymark park ID [--note TEXT] / nudge ID [--next D] / day [DATE] [--capacity N] [--task ID]
   daymark propose "Title" [...]     suggest; a person runs accept/dismiss ID [--if-review TOKEN]
   daymark policy --versioned       review local proposal deciders and their version

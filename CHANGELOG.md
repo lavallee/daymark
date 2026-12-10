@@ -40,6 +40,18 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
   changed and returned still makes a banked task due, and a `recheck_after` with
   a time is not due early. A project `plan` leaves banked tasks out and reports
   `rollup.banked`. `find` marks banked results `banked`.
+- Second review round (daymark#16): an actor's type, name, aliases and
+  principal change only through the new `identify` action (`daymark actor
+  identify ID [--type T] [--name N] [--alias A] [--principal P]`); `update`
+  refuses them. Creating, changing or removing a person actor, or giving any
+  actor a person's name, needs an acting identity that is already a person,
+  except the first person in a workspace. Agent and service registration stays
+  open. `undo` that would bring back a person record or an obviation needs the
+  same authority as writing it fresh. HTTP `/v1/import` of a snapshot carrying an
+  obviated record (or a person, once one exists) needs a person token; local
+  import and `sync push` keep local trust. Bank recheck also compares each
+  link's saved state with its current one, so a change that arrived by sync
+  (which writes no events) still makes a banked task due (decision A30 amended).
 
 ## [0.11.0] - 2026-12-08
 

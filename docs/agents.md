@@ -228,7 +228,8 @@ Two deliberate exceptions to the bank's invisibility: an explicit `find` returns
 | `wait ID --on WHO [--until D]` / `resume ID` | Park on a person or event. `resume` makes the task actionable now, lifting a start date that is still ahead. |
 | `defer ID D` | Hide until a date. The deadline does not move. |
 | `edit ID [--title T] [--due D] [--assignee WHO] [--delegate WHO] ...` | Change fields. `--due ""` clears a date. `--assignee` names the accountable actor/person; `--delegate` names the actor doing the work. |
-| `actor add "Name" [--type person\|agent\|service] [--alias A] [--principal P]` / `actor list` | Register or list workspace actors. Assignments, `ask --to`, `inbox`, and `digest` resolve registered aliases and messaging principals to the canonical actor ID. |
+| `actor add "Name" [--type person\|agent\|service] [--alias A] [--principal P]` / `actor list` | Register or list workspace actors. Assignments, `ask --to`, `inbox`, and `digest` resolve registered aliases and messaging principals to the canonical actor ID. Only a registered person may register another person; the first person in a workspace is the exception. |
+| `actor identify ID [--type T] [--name N] [--alias A] [--principal P]` | Change an actor's type, name, aliases or principal; `edit` refuses these. A person record, making an actor a person, or taking a person's name needs a person (decision A30). |
 | `block ID --on OTHER` / `unblock ID --on OTHER` | Add or remove a dependency. A loop of explicit dependency links is refused. |
 | `accept ID` / `dismiss ID` | Decide a proposal. This is the person's decision. |
 | `remind ID "tomorrow 08:00" --to PERSON` | Schedule a timed reminder for an existing person or principal. Check its recipient, channel and pending state. The default worker records locally. |

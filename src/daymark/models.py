@@ -370,6 +370,8 @@ class BankState(Model):
 OBVIATE_METADATA = "bank.obviate"
 # The one grant scope only a person may issue (amends decision A30).
 OBVIATE_SCOPE = "bank.obviate"
+# What makes an actor who it is; changed only by the identify action (decision A30).
+ACTOR_IDENTITY = ("actor_type", "title", "messaging_principal", "aliases")
 
 
 class PriorState(Model):

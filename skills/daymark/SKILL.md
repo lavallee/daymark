@@ -243,7 +243,11 @@ In MCP, pass `forecast=skip` or `forecast=done` to `daymark_view` with
   `daymark done ID --actual-minutes N` records actual effort. `daymark day [DATE]
   [--capacity MIN] [--task ID]` manages a daily capacity and plan record.
 - `daymark actor add "Name" [--type person|agent|service] [--alias A] [--principal P]`
-  and `daymark actor list` manage the workspace actor directory. Use `--assignee`
+  and `daymark actor list` manage the workspace actor directory. `daymark actor
+  identify ID [--type T] [--name N] [--alias A] [--principal P]` is the only way
+  to change who an actor is; `edit` refuses those fields. Only a registered
+  person may create or change a person (the first person in a workspace is the
+  exception); agents and services register freely. Use `--assignee`
   for the accountable owner and `--delegate` for the actor carrying out the work;
   `show` reports the derived `whose_move`.
 - `daymark inbox --for NAME` lists messages addressed to that actor (matching

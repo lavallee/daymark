@@ -572,6 +572,7 @@ def create_router(store: Any) -> APIRouter:
             body.snapshot,
             operation_id=body.operation_id,
             expected_version=body.expected_version,
+            actor=actor.principal,
         )
 
     return router

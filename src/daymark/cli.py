@@ -530,6 +530,18 @@ def _simple_commands(sub) -> None:
     actor_add.add_argument("--alias", action="append", dest="aliases", metavar="NAME", help="Alias (repeatable)")
     actor_add.add_argument("--principal", metavar="NAME", help="Messaging principal name")
     actor_add.add_argument("--description", help="Optional note about this actor")
+    actor_identify = actor_actions.add_parser(
+        "identify",
+        help="Change an actor's type, name, aliases or principal (a person record needs a person)",
+        parents=[common, write],
+    )
+    actor_identify.add_argument("id", metavar="ACTOR")
+    actor_identify.add_argument("--type", choices=["person", "agent", "service"])
+    actor_identify.add_argument("--name", help="New display name")
+    actor_identify.add_argument(
+        "--alias", action="append", dest="aliases", metavar="NAME", help="Replace the aliases (repeatable)"
+    )
+    actor_identify.add_argument("--principal", metavar="NAME", help="New messaging principal name")
     actor_list = actor_actions.add_parser(
         "list", help="List registered actors", parents=[common]
     )
@@ -1268,6 +1280,11 @@ def _simple(args, engine) -> int:
             entity(tasks.actor_add(
                 args.name, type=args.type, id=args.id, aliases=args.aliases,
                 principal=args.principal, description=args.description, op=op,
+            ))
+        elif args.action == "identify":
+            entity(tasks.actor_identify(
+                args.id, type=args.type, name=args.name, aliases=args.aliases,
+                principal=args.principal, op=op,
             ))
         else:
             items = tasks.actors(type=args.type, archived=args.archived)
