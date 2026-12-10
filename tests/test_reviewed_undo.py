@@ -30,12 +30,12 @@ def test_undo_refuses_instead_of_rebasing_onto_an_intervening_edit(context, monk
     tasks.edit("sample", title="Revised title")
     execute = store.execute
 
-    def interleave(workspace, operation_id, action, payload, expected_version=None, actor=None):
+    def interleave(workspace, operation_id, action, payload, expected_version=None, actor=None, **kwargs):
         if action == "undo":
             monkeypatch.setattr(store, "execute", execute)
             execute(workspace, "concurrent-priority", "update", {"id": "sample", "priority": 1},
                     expected_version=expected_version, actor="other")
-        return execute(workspace, operation_id, action, payload, expected_version, actor)
+        return execute(workspace, operation_id, action, payload, expected_version, actor, **kwargs)
 
     monkeypatch.setattr(store, "execute", interleave)
     with pytest.raises((DomainError, ClientError)) as error:

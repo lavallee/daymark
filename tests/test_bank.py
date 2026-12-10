@@ -219,6 +219,7 @@ def test_obviate_by_a_daymark_id_must_exist():
 def test_obviate_without_a_grant_proposes_and_a_decider_accepts():
     store = Store(":memory:")
     lead = at(store, "lead", NOW)
+    lead.actor_add("lead", type="person", id="lead")  # accepting an obviation needs a person (A30)
     lead.add("Match the rounded rectangles", id="round")
     lead.bank("round")
     agent = at(store, "courier", NOW)

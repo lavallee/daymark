@@ -191,6 +191,7 @@ def test_accept_applies_the_obviation_in_the_store_whatever_the_surface():
 def test_http_accept_obviates_without_a_client_continuation():
     auth = {"c": {"workspace": WS, "principal": "courier"}, "l": {"workspace": WS, "principal": "lead"}}
     with closing(Store(":memory:")) as store, TestClient(create_app(store, auth)) as server:
+        at(store, "lead").actor_add("lead", type="person", id="lead")  # registered locally
         at(store, "lead").add("Old", id="old")
         with Client("http://sample.invalid", "c", transport=server._transport) as cc, \
                 Client("http://sample.invalid", "l", transport=server._transport) as lc:
