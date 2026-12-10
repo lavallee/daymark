@@ -2,6 +2,70 @@
 
 Changes are recorded here using semantic versions. Until 1.0, review release notes carefully before upgrading an embedded application or stored database.
 
+## [0.12.0] - 2026-12-09
+
+- Add the bank: `daymark bank ID [--recheck-after D] [--about REF]`,
+  `intake --bank`, and `triage --bank` park low-priority, no-action-needed work
+  with a distinct `bank` record (decision A30), so it never clogs `ready`,
+  `agenda`, `inbox`, `whose_move`, `explore` frontier work or the product
+  triage and roadmap lanes. `agenda` and `prime` report only a `banked` count;
+  `resume` un-banks. `daymark bank pick [--fit MINUTES] [--scope S] [--project P]
+  [--move agent|person] [--limit N]` returns candidates by priority through the
+  `time-fit` strategy and never writes. `bank list [--due]` and `bank keep ID`
+  recheck by event: a passed `recheck_after`, or a change in state of anything the
+  task depends on, advances, or was banked `--about`. There is no default timer.
+- Add `daymark obviate ID --by REF --evidence TEXT`: cancel work something else
+  made unnecessary, with a structured `obviated` record (reason, link to a
+  Daymark ID or URI, evidence, actor) shown by `show`; `reopen` restores it. An
+  actor with a standing `bank.obviate` grant acts directly; anyone else files a
+  proposal "Obviate X" that a decider's `accept` applies.
+- MCP `daymark_act` gains `park`, `intake`, `triage`, `bank`, `bank_keep` and
+  `obviate`; `daymark_view` gains `bank` (`mode` list, due or pick). HTTP gains
+  `GET /v1/bank` and `GET /v1/grants/match`. `--read-only` MCP sessions still
+  expose reads only. The MCP tool-definition size budget rises from 6,500 to
+  7,200 characters.
+- Fix the maintenance ritual: `to_reassess` read a `goals` list that `explore`
+  never returns, so it was always empty. It now names the conditions whose
+  advancing work finished since they were last assessed.
+- Fix (review round 4): over HTTP a person can no longer be demoted, an import of a new obviated record needs `bank.obviate` and a resolvable link, and generic `create`/`update`/`action` pass `--as`/`DAYMARK_ACTOR` (decision A30).
+- Stored task records gain `bank` and `obviated` fields (null when unused);
+  databases upgrade in place.
+- Review fixes before release (daymark#16): `obviated` is set only by a new
+  `obviate` write action, never by `create`/`update`, `/v1/operations` or
+  `/batch`; it needs a `bank.obviate` grant or an accepted proposal, a link that
+  is an existing ID or a URI with a scheme, and evidence. Only a person actor may
+  issue, widen or renew a `bank.obviate` grant (decision A30 amended). `reopen`
+  restores an obviated task's prior status and bank or wait detail (`prior` on
+  `obviated`). Accepting an obviation proposal closes its target in the same
+  write on every surface. Recheck uses the event log, so a linked record that
+  changed and returned still makes a banked task due, and a `recheck_after` with
+  a time is not due early. A project `plan` leaves banked tasks out and reports
+  `rollup.banked`. `find` marks banked results `banked`.
+- Second review round (daymark#16): an actor's type, name, aliases and
+  principal change only through the new `identify` action (`daymark actor
+  identify ID [--type T] [--name N] [--alias A] [--principal P]`); `update`
+  refuses them. Creating, changing or removing a person actor, or giving any
+  actor a person's name, needs an acting identity that is already a person,
+  except the first person in a workspace. Agent and service registration stays
+  open. `undo` that would bring back a person record or an obviation needs the
+  same authority as writing it fresh. HTTP `/v1/import` of a snapshot carrying an
+  obviated record (or a person, once one exists) needs a person token; local
+  import and `sync push` keep local trust. Bank recheck also compares each
+  link's saved state with its current one, so a change that arrived by sync
+  (which writes no events) still makes a banked task due (decision A30 amended).
+- Third review round (daymark#16): a token-bound HTTP caller can no longer
+  register the first person, become a person, create one or import a new one;
+  bootstrap is local (CLI or library) only, and `Store.execute`/`batch` gain
+  `authenticated` for the HTTP service to set. Archived person actors are not
+  people for either check, so when none is active a local caller may restore an
+  archived one or register a new one. Accepting an obviation proposal needs a
+  person or a `bank.obviate` grant holder, even with an empty decider list.
+  `undo` that would reinstate an obviation refuses a link that no longer
+  resolves. A bank record that arrived by sync rechecks from its own
+  `since`/`checked_at` instead of counting every older local event. Known
+  limit: a synced change that returns to the watched state is not detected
+  (decision A30 amended).
+
 ## [0.11.0] - 2026-12-08
 
 - Add Product Management layer: `product` project preset (parked `triage`,

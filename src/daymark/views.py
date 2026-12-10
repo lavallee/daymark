@@ -638,6 +638,192 @@ def _local_deadline_bucket(item, now, zone, first, through, last_instant):
     return bucket, day.isoformat(), (0, instant, item["id"])
 
 
+def watch_state(item) -> str:
+    """What a banked task watches in a linked record: its status, or a condition's assessment."""
+    if item is None:
+        return "missing"
+    if item.get("archived"):
+        return "cancelled"
+    if item.get("kind") == "condition" and item.get("status") != "cancelled":
+        return f"condition:{item.get('condition')}"
+    return item["status"]
+
+
+def bank_links(item) -> list[str]:
+    """The records a banked task is tied to: what it depends on, advances, or was banked about."""
+    bank = item.get("bank") or {}
+    return sorted({*item["depends_on"], *item["advances"], *bank.get("about", [])})
+
+
+def _banked_sql(project=None):
+    return (
+        "FROM daymark_entities WHERE workspace=? AND kind='task' AND archived=0 "
+        "AND status='parked' AND json_extract(data,'$.bank') IS NOT NULL"
+    )
+
+
+def banked_count(store, workspace, scope=None) -> int:
+    """How many tasks are banked. The only thing the working views say about the bank."""
+    if scope is None:
+        try:
+            return store.db.execute("SELECT count(*) " + _banked_sql(), (workspace,)).fetchone()[0]
+        except sqlite3.OperationalError as exc:
+            if "no such function: json_extract" not in str(exc):
+                raise
+    return sum(1 for x in _banked_rows(store, workspace) if in_scope(x, scope))
+
+
+def _banked_rows(store, workspace):
+    try:
+        rows = store.db.execute("SELECT data " + _banked_sql(), (workspace,)).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such function: json_extract" not in str(exc):
+            raise
+        rows = store.db.execute(
+            "SELECT data FROM daymark_entities WHERE workspace=? AND kind='task' AND archived=0 AND status='parked'",
+            (workspace,),
+        ).fetchall()
+    found = (json.loads(data) for (data,) in rows)
+    return [x for x in found if x.get("bank")]
+
+
+def _instant(value):
+    """An event or record timestamp as an aware instant, or None when it does not parse."""
+    try:
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _bank_baseline(store, workspace, item):
+    """Where the task's current bank record starts: ``(seq, None)`` for the event of its
+    latest bank or keep, or ``(0, instant)`` when no local event wrote that record.
+
+    A record that arrived by sync has no local event, so the record's own time (when it
+    was kept, else when it was banked) is the baseline: only local events after it count.
+    Without that fallback every older local event, creation included, would look like a
+    change since banking.
+    """
+    rows = store.db.execute(
+        "SELECT seq, after_data FROM daymark_events WHERE workspace=? AND entity_id=? ORDER BY seq DESC",
+        (workspace, item["id"]),
+    ).fetchall()
+    baseline = 0
+    for seq, after in rows:
+        data = json.loads(after) if after else None
+        if not data or data.get("bank") != item["bank"]:
+            break
+        baseline = seq
+    if baseline:
+        return baseline, None
+    record = item["bank"]
+    return 0, _instant(record.get("checked_at") or record["since"])
+
+
+def _state_changes(store, workspace, ref, baseline) -> list[str]:
+    """The watched states a linked record moved through after ``baseline``, in order. Empty if none.
+
+    Every state-changing event counts, so a task done and then reopened is still a change.
+    """
+    seq, mark = baseline
+    moved = []
+    rows = store.db.execute(
+        "SELECT before_data, after_data, created_at FROM daymark_events "
+        "WHERE workspace=? AND entity_id=? AND seq>? ORDER BY seq",
+        (workspace, ref, seq),
+    ).fetchall()
+    for before, after, created_at in rows:
+        if mark is not None:
+            at = _instant(created_at)
+            if at is None or at <= mark:
+                continue
+        was = watch_state(json.loads(before)) if before else "missing"
+        now_state = watch_state(json.loads(after)) if after else "missing"
+        if was != now_state:
+            moved += [was, now_state] if not moved else [now_state]
+    return moved
+
+
+def bank(store, workspace, *, now=None, due=False, scope=None, project=None):
+    """Banked tasks, oldest first, each with why it is due for another look (if it is).
+
+    Due is by event, never by a default timer: the recheck date has come, or something
+    the task is tied to has changed state since it was banked or last kept.
+    """
+    if scope is not None and not isinstance(scope, str):
+        raise DomainError("invalid", "Scope must be a name or an empty string")
+    now = normalize_now(now)
+    with store.read_snapshot():
+        if not _usable(store):
+            return []
+        out = []
+        states = {}
+
+        def state(ref):
+            if ref not in states:
+                try:
+                    states[ref] = watch_state(store.get(workspace, ref))
+                except DomainError:
+                    states[ref] = "missing"
+            return states[ref]
+
+        for item in sorted(_banked_rows(store, workspace), key=lambda x: (x["bank"]["since"], x["id"])):
+            if not in_scope(item, scope) or (project is not None and item["project_id"] != project):
+                continue
+            bank_state = item["bank"]
+            reasons = []
+            after = bank_state.get("recheck_after")
+            # A date is a day, so it is due from the start of that day; a time is due at that instant.
+            if after and start_has_arrived(after, now):
+                reasons.append("recheck date has passed")
+            seen = bank_state.get("watching") or {}
+            baseline = None
+            for ref in bank_links(item):
+                if ref not in seen:
+                    reasons.append(f"{ref} was linked after banking ({state(ref)})")
+                    continue
+                if baseline is None:
+                    baseline = _bank_baseline(store, workspace, item)
+                moved = _state_changes(store, workspace, ref, baseline)
+                if not moved and seen[ref] != state(ref):
+                    # Sync push writes records without events: fall back to the saved state.
+                    moved = [seen[ref], state(ref)]
+                if moved:
+                    reasons.append(f"{ref} changed since the last look ({moved[0]} to {moved[-1]}; now {state(ref)})")
+            if due and not reasons:
+                continue
+            out.append({**item, "due_because": reasons})
+        return out
+
+
+def bank_pick(store, workspace, *, now=None, fit=None, scope=None, project=None, move=None, limit=5):
+    """The best banked candidates for spare capacity. Reads only; claiming is a separate act.
+
+    The ``time-fit`` strategy keeps tasks whose own estimate fits ``fit`` minutes (a task with
+    no estimate does not fit), and priority orders them: most important first, oldest first.
+    """
+    if move not in (None, "agent", "person"):
+        raise DomainError("invalid", "Move must be agent or person")
+    if fit is not None and (type(fit) is not int or not 1 <= fit <= 1440):
+        raise DomainError("invalid", "Fit must be minutes between 1 and 1440")
+    if type(limit) is not int or not 1 <= limit <= 200:
+        raise DomainError("invalid", "Limit must be between 1 and 200")
+    now = normalize_now(now)
+    items = [x for x in bank(store, workspace, now=now, scope=scope, project=project)
+             if move is None or x.get("next_move") == move]
+    if fit is not None:
+        from .strategies import Advice, Snapshot
+        from .strategies import get as strategy
+
+        view = Snapshot(now=now, timezone="UTC", ready=tuple(items), open=(), waiting=(), proposed=())
+        advice = Advice(picks=items)
+        strategy("time-fit").apply(view, advice, {"minutes": fit})
+        items = advice.picks
+    items.sort(key=lambda x: (x.get("priority") or 9, x["created_at"], x["id"]))
+    return items[:limit]
+
+
 def agenda(store, workspace, *, now=None, days=7, scope=None, context=None, deadlines=False, day_zone=None):
     """The shape of the days ahead: what is late, due, planned, waiting or proposed.
 
@@ -668,13 +854,15 @@ def agenda(store, workspace, *, now=None, days=7, scope=None, context=None, dead
         if context is not None:
             out["window"]["context"] = context
     if not deadlines:
-        out.update(waiting=[], proposed=[], later_or_undated=0)
+        out.update(waiting=[], proposed=[], later_or_undated=0, banked=0)
     statuses = ("open", "waiting") if deadlines else LIVE
     fields = ("deadline", "created_at") if deadlines else _READY_FIELDS
     with store._lock:
         if not _usable(store):
             return out
         with store._transaction(write=False):
+            if not deadlines:
+                out["banked"] = banked_count(store, workspace, scope)
             shown = []
             for item in _task_fields(
                 store, workspace, statuses, fields, scope=scope, context=context, deadlines=deadlines
@@ -982,7 +1170,7 @@ def orientation(store, workspace, *, now=None, owner=None, scope=None):
     now = normalize_now(now)
     counts = dict.fromkeys(_COUNT_FIELDS, 0)
     result = {"summary": counts, "ready": [], "memories": [], "next_memory": None,
-              "as_of": now.isoformat()}
+              "as_of": now.isoformat(), "banked": 0}
     if scope is None:
         result.update(activity_cursor=0, activity_checkpoint=cursors.checkpoint(store, workspace, 0))
     else:
@@ -991,6 +1179,7 @@ def orientation(store, workspace, *, now=None, owner=None, scope=None):
         if not _usable(store):
             return result
         with store._transaction(write=False):
+            result["banked"] = banked_count(store, workspace, scope)
             links = _readiness_links(store, workspace)
             items = _task_fields(store, workspace, LIVE, _READY_FIELDS, scope=scope)
             eligible = (item for item in items if _count_for_summary(item, counts, now, owner, links))
@@ -1134,6 +1323,10 @@ def _build(project, tasks, by_id, people, labels, goals, now):
     # what refers to them: an archived dependency releases its dependents (A02).
     in_project = {t["id"]: t for t in tasks}
     tasks = sorted((t for t in tasks if not t["archived"]), key=plans.order_key)
+    # The bank is out of every working view: no card, lane, roll-up or count of work. The plan
+    # says only how many are banked; a banked item still answers for what refers to it.
+    banked = sum(1 for t in tasks if t.get("bank") and t["status"] == "parked")
+    tasks = [t for t in tasks if not (t.get("bank") and t["status"] == "parked")]
     members = {t["id"]: t for t in tasks}
     person_ids = {p["id"] for p in people}
     cards, proposed, off_board = [], [], 0
@@ -1257,6 +1450,7 @@ def _build(project, tasks, by_id, people, labels, goals, now):
         "overdue": sum(1 for c in cards if c["plan"]["overdue"]),
         "milestones": len(milestones),
         "proposed": len(proposed),
+        "banked": banked,
         "off_board": off_board,
         "estimate_minutes": summary["estimate_minutes"],
         "sums": summary["sums"],
@@ -1672,6 +1866,8 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None):
             )
             for target, data in rows:
                 task = json.loads(data)
+                if task.get("bank"):
+                    continue  # Banked work is not moving the condition.
                 if in_scope(task, scope):
                     advancing[target].append({key: task[key] for key in ("id", "title", "status")})
                     if task["status"] == "completed" and task["completed_at"]:
@@ -1766,7 +1962,7 @@ def roadmap_from_plan(p: dict) -> dict:
     """Shape a project plan into a Linear/Basecamp-style product roadmap view."""
     project = p["project"]
     container_types = {t["id"] for t in p.get("types", []) if t.get("container")}
-    tasks_list = p.get("tasks", [])
+    tasks_list = [t for t in p.get("tasks", []) if not t.get("bank")]  # The bank is not a roadmap lane.
     proposed_list = p.get("proposed", [])
     all_by_id = {t["id"]: t for t in [*tasks_list, *proposed_list]}
     raw_parents = p.get("parents") or {}

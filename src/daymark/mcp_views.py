@@ -203,6 +203,19 @@ def read_view(tasks, args, *, read_only=False):
         data = tasks.roadmap(args["id"])
         return StructuredView(data) if structured else render.roadmap_text(data)
 
+    if view == "bank":
+        mode = args.get("mode", "list")
+        if mode == "pick":
+            items = tasks.bank_pick(fit=args.get("fit"), scope=args.get("scope"), project=args.get("project"),
+                                    move=args.get("move"), limit=args.get("limit", 5))
+        else:
+            items = tasks.bank_list(due=mode == "due", scope=args.get("scope"), project=args.get("project"))
+        if structured:
+            return StructuredView({"mode": mode, "count": len(items), "items": [
+                {**render.compact(render.list_record(x, now)), **({"due_because": x["due_because"]} if x.get("due_because") else {})}
+                for x in items]})
+        return render.bank_text(items, now)
+
     if view == "projects":
         data = tasks.projects(scope=args.get("scope"))
         if structured:

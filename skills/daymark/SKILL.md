@@ -117,6 +117,24 @@ features, bugs, performance ideas, pitches, and research with
 triaged. Manage the roadmap with `daymark roadmap P` (MCP `daymark_view` with
 `view: "roadmap"`, `id: P`) and `daymark triage ID --accept|--stage S|--icebox|--dismiss|--duplicate-of OTHER [--horizon now|next|later] [--appetite small|medium|big] [--milestone M] [--parent INIT]`.
 
+Low-priority work that holds nothing up lives in the bank: `daymark bank ID
+[--recheck-after D] [--about REF]` (or `intake ... --bank`, `triage ID --bank`;
+MCP `daymark_act` `bank`, `intake`/`triage` with `disposition: "bank"`). Banked
+tasks are out of every working view; `agenda` and `prime` show only a `banked`
+count. When you have spare capacity before a reset, `daymark bank pick --fit
+MINUTES` (MCP `daymark_view` `view: "bank"`, `mode: "pick"`) lists candidates
+by priority; it never claims, so `claim ID` the one you take. `bank list --due`
+shows what is worth a look because a linked record changed or a date passed;
+`bank keep ID` records that you looked. `resume ID` un-banks. When something
+else made a task unnecessary, `daymark obviate ID --by REF --evidence TEXT`
+(REF is a Daymark ID or a URI such as a commit or message). With a standing
+`bank.obviate` grant it closes the task; without one it files a proposal that
+only a person, or an actor holding the grant, can accept. Only a person can
+issue the grant; you cannot grant it to yourself.
+Never obviate without evidence you can cite; `reopen` puts the task back as it
+was. `find` still returns banked tasks (marked `banked`) and an `@mention` on
+one still reaches the inbox; both are deliberate.
+
 For a review-only MCP connection, launch `daymark mcp --read-only`. It
 exposes prime and view for status checks, blockers and handoffs.
 
@@ -226,7 +244,11 @@ In MCP, pass `forecast=skip` or `forecast=done` to `daymark_view` with
   `daymark done ID --actual-minutes N` records actual effort. `daymark day [DATE]
   [--capacity MIN] [--task ID]` manages a daily capacity and plan record.
 - `daymark actor add "Name" [--type person|agent|service] [--alias A] [--principal P]`
-  and `daymark actor list` manage the workspace actor directory. Use `--assignee`
+  and `daymark actor list` manage the workspace actor directory. `daymark actor
+  identify ID [--type T] [--name N] [--alias A] [--principal P]` is the only way
+  to change who an actor is; `edit` refuses those fields. Only a registered
+  person may create or change a person (the first person in a workspace is the
+  exception); agents and services register freely. Use `--assignee`
   for the accountable owner and `--delegate` for the actor carrying out the work;
   `show` reports the derived `whose_move`.
 - `daymark inbox --for NAME` lists messages addressed to that actor (matching

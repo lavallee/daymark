@@ -75,6 +75,8 @@ For commands supported by the tagged install above, see the
 | Keep a durable fact | `daymark remember "fact"` |
 | Apply the person's way of working | `daymark advise` |
 | See what must be true for a goal, and what is stuck | `daymark explore GOAL` |
+| Put low-priority work where it clogs nothing, and pick it up in spare time | `daymark bank ID`, `daymark bank pick --fit 30` |
+| Close work something else made unnecessary, with evidence | `daymark obviate ID --by REF --evidence TEXT` |
 | Put a task on the person's own short list | `daymark focus ID` |
 | See only one part of life | `daymark ready --scope household` |
 | Run a project as a board, in your own order | `daymark plan P`, `daymark move ID --stage S --after X` |

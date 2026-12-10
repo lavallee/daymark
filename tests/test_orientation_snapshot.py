@@ -88,6 +88,7 @@ def test_orientation_agrees_with_dated_views_and_keeps_empty_store_read_only(jso
             "next_memory": None,
             "activity_cursor": 0,
             "as_of": instant.isoformat(),
+            "banked": 0,
         }
         assert not connection.in_transaction
         assert not connection.execute("SELECT name FROM sqlite_master").fetchall()

@@ -31,7 +31,7 @@ NEW_FIELDS = {
     "stages": [], "stage": None, "rank": None, "milestone": False, "managed_by": None,
     "milestone_id": None, "types": [], "fields": [], "type": None, "values": {}, "measure": None,
     "condition": None, "advances": [], "actor_type": None, "aliases": [],
-    "messaging_principal": None, "delegate_id": None, "waiting_detail": None,
+    "messaging_principal": None, "delegate_id": None, "waiting_detail": None, "bank": None, "obviated": None,
     "actual_duration_minutes": None, "day_date": None, "capacity_minutes": None,
     "planned_task_ids": [],
 }  # fmt: skip
@@ -389,7 +389,7 @@ def test_plan_read_resolves_dates_dependencies_people_and_rollups(tasks):
     assert view["rollup"] == {
         "stages": {"todo": 2, "doing": 1, "done": 0}, "total": 3, "done": 0,
         "percent_done": 0, "earliest_start": "2030-04-10", "latest_end": "2030-05-10",
-        "overdue": 1, "milestones": 1, "proposed": 0, "off_board": 0, "estimate_minutes": None,
+        "overdue": 1, "milestones": 1, "proposed": 0, "banked": 0, "off_board": 0, "estimate_minutes": None,
         "sums": {},
     }  # fmt: skip
     assert view["cursor"] == tasks.engine.head("w")
@@ -700,7 +700,7 @@ def test_mcp_reads_plans_and_moves_cards(tasks):
         result = handle(tasks, message)["result"]
         return result["isError"], result["content"][0]["text"]
 
-    assert len(json.dumps(TOOLS)) < 6500
+    assert len(json.dumps(TOOLS)) < 7200  # Raised for the bank verbs.
     assert tool("daymark_act", action="move", id="b", stage="doing", place="first")[0] is False
     assert order(tasks) == ["b", "a"] and board(tasks)["doing"] == ["b"]
     assert tool("daymark_act", action="move", id="a", place="sideways")[0] is True

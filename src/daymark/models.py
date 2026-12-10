@@ -336,6 +336,80 @@ class Note(Model):
         return aware(value)
 
 
+class WaitingDetail(Model):
+    """Structured follow-through metadata for a waiting task (K4)."""
+
+    asked_on: Temporal | None = None
+    next_nudge: Temporal | None = None
+    nudge_count: int = Field(default=0, ge=0, le=1000)
+
+
+class BankState(Model):
+    """A banked task: low-priority work that waits invisibly until spare capacity or a change.
+
+    The record is the disposition. A banked task is parked, and the kernel drops
+    this record the moment the task leaves ``parked``. ``watching`` is the state
+    of each linked record (what it depends on, advances, or was banked about) when
+    the task was banked or last kept; a difference from it is a reason to look
+    again. There is no default timer.
+    """
+
+    since: datetime
+    recheck_after: Temporal | None = None
+    about: list[str] = Field(default_factory=list, max_length=20)
+    watching: dict[str, str] = Field(default_factory=dict, max_length=100)
+    checked_at: datetime | None = None
+
+    @field_validator("since", "checked_at")
+    @classmethod
+    def valid_instant(cls, value):
+        return aware(value) if value is not None else value
+
+
+# Metadata key on a proposal asking to close a task as no longer needed.
+OBVIATE_METADATA = "bank.obviate"
+# The one grant scope only a person may issue (amends decision A30).
+OBVIATE_SCOPE = "bank.obviate"
+# What makes an actor who it is; changed only by the identify action (decision A30).
+ACTOR_IDENTITY = ("actor_type", "title", "messaging_principal", "aliases")
+
+
+class PriorState(Model):
+    """What a task was before it was obviated, so reopening puts it back where it was."""
+
+    status: Literal["open", "waiting", "parked"]
+    bank: BankState | None = None
+    waiting_on: str | None = Field(default=None, max_length=500)
+    waiting_detail: WaitingDetail | None = None
+
+
+class Obviation(Model):
+    """Why a cancelled task was no longer needed: the structured reason and what made it so."""
+
+    reason: Literal["obviated"] = "obviated"
+    # A Daymark ID, or a URI such as a commit or message.
+    by: str = Field(min_length=1, max_length=2000)
+    evidence: str = Field(min_length=1, max_length=10000)
+    # Who closed it, stamped by the kernel; and who proposed it when a decider accepted.
+    by_actor: str | None = Field(default=None, max_length=200)
+    proposed_by: str | None = Field(default=None, max_length=200)
+    at: datetime
+    # Absent on records written before 0.12.1; reopening those gives plain open work.
+    prior: PriorState | None = None
+
+    @field_validator("by", "evidence")
+    @classmethod
+    def not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("an obviation needs a link and evidence")
+        return value
+
+    @field_validator("at")
+    @classmethod
+    def valid_instant(cls, value):
+        return aware(value)
+
+
 COLORS = (
     "black", "grey", "light-violet", "violet", "blue", "light-blue", "yellow", "orange",
     "green", "light-green", "light-red", "red", "white",
@@ -350,14 +424,6 @@ class Stage(Model):
     label: str = Field(min_length=1, max_length=200)
     status: Literal["open", "waiting", "parked", "completed", "cancelled"]
     color: Literal[COLORS] | None = None  # type: ignore[valid-type]
-
-
-class WaitingDetail(Model):
-    """Structured follow-through metadata for a waiting task (K4)."""
-
-    asked_on: Temporal | None = None
-    next_nudge: Temporal | None = None
-    nudge_count: int = Field(default=0, ge=0, le=1000)
 
 
 # Custom number values: integers are kept exact within this bound (the largest
@@ -487,6 +553,11 @@ class Entity(Model):
     waiting_on: str | None = Field(default=None, max_length=500)
     # Structured waiting-for detail (asked_on, next_nudge, nudge_count). Tasks only.
     waiting_detail: WaitingDetail | None = None
+    # Parked and banked: low-priority work that is out of every view until picked,
+    # rechecked or resumed. Tasks only; present only while parked.
+    bank: BankState | None = None
+    # Why a task was cancelled as no longer needed. Tasks only; present only while cancelled.
+    obviated: Obviation | None = None
     estimate_minutes: int | None = Field(default=None, ge=1, le=525_600)
     # Recorded actual effort beside estimate_minutes. Tasks only.
     actual_duration_minutes: int | None = Field(default=None, ge=1, le=525_600)
@@ -631,9 +702,11 @@ class Entity(Model):
             or self.delegate_id is not None
             or self.actual_duration_minutes is not None
             or self.waiting_detail is not None
+            or self.bank is not None
+            or self.obviated is not None
         ):
             raise ValueError(
-                "stage, rank, type, values, delegate_id, actual_duration_minutes, waiting_detail and milestones belong to tasks"
+                "stage, rank, type, values, delegate_id, actual_duration_minutes, waiting_detail, bank, obviated and milestones belong to tasks"
             )
         if (self.kind == "day") != (self.day_date is not None):
             raise ValueError("a day record, and only a day record, has a day_date")
@@ -712,8 +785,8 @@ KIND_FIELDS: dict[str, frozenset[str]] = {
     "task": ENTITY_BASE_FIELDS | {
         "priority", "assignee_id", "delegate_id", "beneficiary_ids", "parent_id",
         "project_id", "goal_id", "label_ids", "context_ids", "depends_on",
-        "checklist", "waiting_on", "waiting_detail", "estimate_minutes",
-        "actual_duration_minutes", "next_move", "focus", "stage", "rank",
+        "checklist", "waiting_on", "waiting_detail", "bank", "obviated",
+        "estimate_minutes", "actual_duration_minutes", "next_move", "focus", "stage", "rank",
         "milestone", "milestone_id", "type", "values", "advances",
         "claimed_by", "claim_until", "deadline", "planned", "earliest_start",
         "latest_target", "recurrence", "series_id", "occurrence_key",

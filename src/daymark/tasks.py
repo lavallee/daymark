@@ -30,6 +30,7 @@ from . import coordination, plans, views
 from .client import Client
 from .cursors import cursor_number
 from .models import (
+    OBVIATE_METADATA,
     DomainError,
     Recurrence,
     SourceRef,
@@ -41,6 +42,7 @@ from .models import (
     start_has_arrived,
 )
 
+OBVIATE = OBVIATE_METADATA  # Metadata key on a proposal to close a task as no longer needed.
 _ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"  # No 0/o, 1/l/i.
 _WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 _BYDAY = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
@@ -762,6 +764,32 @@ class Tasks:
             op=op,
         )
 
+    def actor_identify(
+        self, id, *, type=None, name=None, aliases=None, principal=None, op=None, expected_version=None
+    ):
+        """Change who an actor is: its type, display name, aliases or messaging principal.
+
+        These are the fields a person is recognised by, so they change only here, never by a
+        plain edit. Anyone may re-identify an agent or service; a person record, making an
+        actor a person, or taking a person's name needs a registered person (decision A30).
+        """
+        fields = {}
+        if type is not None:
+            if type not in {"person", "agent", "service"}:
+                raise DomainError("invalid", "Actor type must be person, agent or service")
+            fields["actor_type"] = type
+        if name is not None:
+            if not isinstance(name, str) or not name.strip():
+                raise DomainError("invalid", "An actor needs a display name")
+            fields["title"] = name.strip()
+        if aliases is not None:
+            fields["aliases"] = list(aliases)
+        if principal is not None:
+            fields["messaging_principal"] = principal or None
+        if not fields:
+            raise DomainError("invalid", "Name what changes: type, name, aliases or principal")
+        return self._act(id, "identify", fields, op=op, expected_version=expected_version)
+
     def workspace_fields(self):
         """List workspace-level typed field declarations (K3)."""
         return self.engine.workspace_fields(*self._ws)
@@ -871,6 +899,124 @@ class Tasks:
             id, "update", build=build, op=op, expected_version=expected_version, review_token=review_token
         )
 
+    # -- the bank: low-priority work that waits invisibly
+
+    def _linked_states(self, refs):
+        states = {}
+        for ref in sorted(set(refs)):
+            try:
+                states[ref] = views.watch_state(self.engine.get(*self._ws, ref))
+            except Exception as exc:  # client and store raise different types
+                if not self._missing(exc):
+                    raise
+                states[ref] = "missing"
+        return states
+
+    def _bank_record(self, current, retry, *, recheck_after=None, about=None, keep=False):
+        """The bank record for ``current``: what it watches now, plus an optional recheck date."""
+        if retry:
+            return retry["result"]["bank"]
+        prev = current.get("bank") or {}
+        kept = list(prev.get("about", [])) if about is None else list(dict.fromkeys(about))
+        for ref in kept:
+            if ref == current["id"]:
+                raise DomainError("invalid", "A task cannot be banked about itself")
+            self.engine.get(*self._ws, ref)  # Refused as not found when it is not a record here.
+        record = {
+            "recheck_after": parse_when(recheck_after, self.timezone, self._now) if recheck_after is not None
+            else prev.get("recheck_after"),
+            "about": kept,
+            "watching": self._linked_states([*current["depends_on"], *current["advances"], *kept]),
+            "checked_at": self.now().isoformat() if keep else None,
+        }
+        if keep and prev.get("since"):
+            record["since"] = prev["since"]
+        return record
+
+    def bank(self, id, *, recheck_after=None, about=None, note=None, op=None, expected_version=None, review_token=None):
+        """Bank a task: park it where no working view shows it, to pick up when there is spare capacity.
+
+        Nothing rechecks it on a timer. ``recheck_after`` and ``about`` (records whose change should
+        make it worth a look) are the only reasons it comes back; see ``bank_list(due=True)``.
+        """
+        def check(current):
+            self._check_wait_state(current, None)
+            if current["kind"] != "task" or current["archived"] or current["status"] not in ("open", "waiting", "parked"):
+                raise DomainError("invalid", "Only a live task can be banked", ["Accept or dismiss a proposal first; finished work needs no bank."])
+
+        def build(current, retry):
+            if not retry:
+                check(current)
+            return {"status": "parked", "bank": self._bank_record(current, retry, recheck_after=recheck_after, about=about)}
+
+        if note:
+            base = self._op_id(op)
+            current = self.engine.get(*self._ws, id)
+            check(current)
+            return self._with_note(id, "update", build(current, None), note, base, expected_version)
+        return self._act(id, "update", build=build, op=op, expected_version=expected_version,
+                         review_token=review_token)
+
+    def bank_keep(self, id, *, recheck_after=None, note=None, op=None, expected_version=None, review_token=None):
+        """Record that a banked task was looked at and stays banked, so it is due again only on a new change."""
+        def build(current, retry):
+            if not retry and (current["kind"] != "task" or not current.get("bank")):
+                raise DomainError("conflict", "This task is not banked")
+            return {"bank": self._bank_record(current, retry, recheck_after=recheck_after, keep=True)}
+
+        if note:
+            base = self._op_id(op)
+            changes = build(self.engine.get(*self._ws, id), None)
+            return self._with_note(id, "update", changes, note, base, expected_version)
+        return self._act(id, "update", build=build, op=op, expected_version=expected_version,
+                         review_token=review_token)
+
+    def bank_list(self, *, due=False, scope=None, project=None):
+        """Banked tasks, oldest first. With ``due``, only those worth another look, each with why."""
+        extra = {k: v for k, v in (("scope", scope), ("project", project)) if v is not None}
+        return self.engine.bank(*self._ws, now=self._now, due=bool(due), **extra)
+
+    def bank_pick(self, *, fit=None, scope=None, project=None, move=None, limit=5):
+        """The best banked candidates for spare capacity: by priority, within ``fit`` minutes.
+
+        Read-only: the time-fit strategy keeps tasks whose own estimate fits, and priority orders
+        them. ``move`` is agent or person, matched exactly. Claiming is a separate ``claim``.
+        """
+        extra = {k: v for k, v in (("fit", fit), ("scope", scope), ("project", project), ("move", move)) if v is not None}
+        return self.engine.bank_pick(*self._ws, now=self._now, limit=limit, **extra)
+
+    def obviate(self, id, *, by, evidence, op=None):
+        """Close a task because something else made it unnecessary, recording what and why.
+
+        ``by`` is a Daymark ID or a URI (a commit, a message). An actor holding a standing grant
+        with scope ``bank.obviate`` closes it directly; anyone else files a proposal for a decider.
+        Either way the link, the evidence and the actor are kept as fields. ``reopen`` restores it.
+        """
+        if not isinstance(by, str) or not by.strip() or not isinstance(evidence, str) or not evidence.strip():
+            raise DomainError("invalid", "Obviating needs --by (what made it unnecessary) and --evidence",
+                              ["Name a Daymark ID or a URI, and say in a sentence how it does."])
+        by, evidence = by.strip(), evidence.strip()
+        current = self.engine.get(*self._ws, id)
+        if current["kind"] != "task" or current["archived"] or current["status"] not in ("open", "waiting", "parked"):
+            raise DomainError("invalid", "Only a live task can be obviated")
+        if by == id:
+            raise DomainError("invalid", "A task cannot be obviated by itself")
+        if not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", by):
+            self.engine.get(*self._ws, by)  # Not a URI, so it must be a record here.
+        asker = self._me() or self.actor
+        grant = None
+        if hasattr(self.engine, "matching_grant"):
+            grant = self.engine.matching_grant(*self._ws, scope="bank.obviate", grantee=asker, now=self.now())
+        if grant:
+            return self._act(id, "obviate", {"by": by, "evidence": evidence}, op=op)
+        proposal = self.propose(
+            f"Obviate {current['title']}",
+            description=f"{asker} proposes closing {id}: {evidence}\nMade unnecessary by: {by}",
+            metadata={OBVIATE: {"target": id, "by": by, "evidence": evidence, "proposed_by": asker}},
+            op=op,
+        )
+        return {"proposal": proposal, "target": id, "applies": "when a decider accepts the proposal"}
+
     def skip(self, id, *, op=None):
         """Pass over one occurrence of a recurring task without recording completion."""
         return self._act(id, "skip", op=op)
@@ -899,7 +1045,11 @@ class Tasks:
         return self._act(id, "undo", op=op, expected_version=expected_version, review_token=review_token)
 
     def accept(self, id, *, op=None, expected_version=None, review_token=None):
-        """Accept the reviewed proposal, retaining a recorded wait."""
+        """Accept the reviewed proposal, retaining a recorded wait.
+
+        An obviation proposal also closes its target, inside the same write on every surface;
+        the result then names it as ``obviated_target``.
+        """
         def check(current, retry):
             # Older services permit a hidden acceptance. A versioned write
             # ensures a concurrent archive forces a new read before accepting.
@@ -907,8 +1057,10 @@ class Tasks:
                 require_visible_proposal(current)
             return {}
 
-        return self._act(id, "accept", build=check, op=op,
-                         expected_version=expected_version, review_token=review_token)
+        accepted = self._act(id, "accept", build=check, op=op,
+                             expected_version=expected_version, review_token=review_token)
+        request = (accepted.get("metadata") or {}).get(OBVIATE)
+        return {**accepted, "obviated_target": request["target"]} if isinstance(request, dict) else accepted
 
     def dismiss(self, id, *, op=None, expected_version=None, review_token=None):
         return self._act(id, "dismiss", op=op, expected_version=expected_version, review_token=review_token)
@@ -1153,6 +1305,7 @@ class Tasks:
                 granted_by=heard_from.strip() if heard_from else me or self.actor,
                 rationale=grant_rationale or f"Standing grant from answer on {id}",
                 now=self.now(),
+                actor=me or self.actor,
             )
             return {**result, "standing_grant": grant}
         return result
@@ -1173,6 +1326,7 @@ class Tasks:
             expires_at=exp,
             id=id,
             now=self.now(),
+            actor=self._me() or self.actor,
         )
 
     def grant_revoke(self, grant_id):
@@ -2321,6 +2475,7 @@ class Tasks:
                 return self.engine.search(*self._ws, text, kind=kind, status=status, scope=scope,
                                           limit=limit, **options)["items"]
         items = self.engine.query(*self._ws, filters)
+        items = [{**x, "banked": True} if x.get("bank") else x for x in items]
         if scope is not None:
             items = [item for item in items if (item["scope"] or "") == scope]
         if context is not None:
@@ -2349,14 +2504,19 @@ class Tasks:
         description=None,
         labels=None,
         active=False,
+        bank=False,
+        recheck_after=None,
         op=None,
     ):
         """Capture a feature, bug, performance idea, pitch or research item into a product's triage queue.
 
         By default, items land parked in the project's ``triage`` stage (or parked when the project
         has no triage stage) so collecting ideas and bugs never clutters Today or ``ready``. Pass
-        ``active=True`` to place directly into ``ready``/open work.
+        ``active=True`` to place directly into ``ready``/open work, or ``bank=True`` to bank it: parked
+        out of every working view, including triage and the roadmap, until picked or rechecked.
         """
+        if bank and active:
+            raise DomainError("invalid", "Choose one: active work or the bank")
         proj = self.engine.get(*self._ws, project)
         if proj["kind"] != "project":
             raise DomainError("invalid", f"{project!r} is not a project")
@@ -2401,6 +2561,11 @@ class Tasks:
             payload["description"] = description
         if labels:
             payload["label_ids"] = list(labels)
+        if bank:
+            payload["bank"] = {
+                "recheck_after": parse_when(recheck_after, self.timezone, self._now) if recheck_after else None,
+                "about": [], "watching": {}, "checked_at": None,
+            }
         return self.engine.execute(
             *self._ws, self._op_id(op), "create", payload, expected_version=0, **self._who
         )
@@ -2422,12 +2587,14 @@ class Tasks:
         parent=None,
         priority=None,
         note=None,
+        bank=False,
+        recheck_after=None,
         op=None,
     ):
-        """Disposition a triaged product item: accept into roadmap/stage, park in icebox, or dismiss."""
-        modes = sum(bool(x) for x in (dismiss or duplicate_of, icebox, accept or stage))
+        """Disposition a triaged product item: accept into roadmap/stage, park in icebox, bank, or dismiss."""
+        modes = sum(bool(x) for x in (dismiss or duplicate_of, icebox, accept or stage, bank))
         if modes > 1:
-            raise DomainError("invalid", "Choose one disposition: accept/stage, icebox, or dismiss/duplicate_of")
+            raise DomainError("invalid", "Choose one disposition: accept/stage, icebox, bank, or dismiss/duplicate_of")
         current = self.engine.get(*self._ws, id)
         if current["kind"] != "task":
             raise DomainError("invalid", "Only tasks can be triaged")
@@ -2456,6 +2623,11 @@ class Tasks:
                 fields["stage"] = "dropped"
             else:
                 fields["status"] = "cancelled"
+        elif bank:
+            if current["kind"] != "task" or current["archived"] or current["status"] not in ("open", "waiting", "parked"):
+                raise DomainError("invalid", "Only a live task can be banked")
+            fields["status"] = "parked"
+            fields["bank"] = self._bank_record(current, None, recheck_after=recheck_after)
         elif icebox:
             if "icebox" in stage_ids:
                 fields["stage"] = "icebox"
