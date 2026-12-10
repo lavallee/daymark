@@ -1554,11 +1554,11 @@ class Store:
         person's name (archived people's names included: they stay reserved). Creating,
         changing or removing a person needs an acting identity that is an active person.
 
-        A token-bound caller (``authenticated``) may never create or become a person,
-        whoever it is. Bootstrap and recovery are local only: while a workspace has no
-        active person, a local caller may write a person record, to register the first
-        person or to restore an archived one. "Person" means the same in both checks:
-        an unarchived person actor.
+        A token-bound caller (``authenticated``) may never change a record to or from type
+        person, whoever it is: creating, promoting and demoting a person are local only.
+        So are bootstrap and recovery: while a workspace has no active person, a local
+        caller may write a person record, to register the first person or restore one.
+        "Person" means the same in both checks: an unarchived person actor.
         """
         record = after or before
         if not record or record["kind"] != "actor":
@@ -1570,11 +1570,11 @@ class Store:
         claims = (self._actor_names(after) - self._actor_names(before)) & person_names
         if not (was_person or becomes_person or claims):
             return
-        if self._authenticated and becomes_person and not was_person:
+        if self._authenticated and after is not None and becomes_person != was_person:
             raise DomainError(
                 "forbidden",
-                "A token-bound caller cannot create a person or make an actor one",
-                ["Register people locally (CLI or library), as a person or, for the first one, as anyone."],
+                "A token-bound caller cannot change an actor to or from a person",
+                ["Register or retype people locally (CLI or library), as a person or, for the first one, as anyone."],
             )
         if self._is_person(workspace, self._actor):
             return
@@ -2749,9 +2749,9 @@ class Store:
         validated structurally and never routed through ``obviate`` or ``identify``.
 
         ``actor`` is the authenticated identity of a remote caller (HTTP passes it always).
-        With one, a snapshot carrying an obviated record needs that actor to be a person, and
-        one carrying a person actor is refused unless that record is already a person here:
-        a token-bound caller never creates a person, not even the first one.
+        With one, a new obviated record needs that actor to hold a standing bank.obviate grant
+        and a link that resolves, as obviating fresh does; and a person actor is refused unless
+        that record is already a person here: a token-bound caller never creates a person.
         Without one (local CLI or library use) the caller is trusted: local identity is
         self-asserted anyway, as for sync push (decision A30).
         """
@@ -2774,9 +2774,7 @@ class Store:
                         "forbidden",
                         "A token-bound caller cannot import a new person; register people locally",
                     )
-                if any(e.get("obviated") for e in records) and not self._is_person(workspace, actor):
-                    raise DomainError("forbidden", "Importing an obviated record needs a registered person")
-            seen = set()
+            seen, obviated = set(), []
             for raw in snapshot.get("entities", []):
                 data = self._validated(raw)
                 if data["workspace"] != workspace:
@@ -2794,6 +2792,18 @@ class Store:
                     raise DomainError("conflict", "Entity collision")
                 if not existing:
                     self._put(data)
+                    if data.get("obviated"):
+                        obviated.append(data["obviated"]["by"])
+            if actor is not None and obviated:
+                # Over HTTP an import is not a side door to obviation: same grant, same link check.
+                if not self._holds_grant(workspace, OBVIATE_SCOPE, actor, normalize_now().isoformat()):
+                    raise DomainError(
+                        "forbidden",
+                        "Importing a new obviated record needs a standing bank.obviate grant",
+                        ["Import locally, or ask a person to grant bank.obviate."],
+                    )
+                for by in obviated:
+                    self._require_obviation_link(workspace, by)
             self._validate_graph(workspace)
             seen_events = set()
             for event in snapshot.get("events", []):

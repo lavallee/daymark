@@ -142,18 +142,26 @@ def _obviated_snapshot():
     return snapshot
 
 
-def test_http_import_of_an_obviated_record_needs_a_person():
-    auth = {"c": {"workspace": WS, "principal": "courier"}, "l": {"workspace": WS, "principal": "lead"}}
+def test_http_import_of_a_new_obviated_record_needs_the_grant_and_a_live_link():
+    auth = {"l": {"workspace": WS, "principal": "lead"}, "c": {"workspace": WS, "principal": "courier"}}
     snapshot = _obviated_snapshot()
     with closing(Store(":memory:")) as store, TestClient(create_app(store, auth)) as server:
-        team(store)
+        _store, lead, _courier = team(store)
         body = {"operation_id": "imp-1", "snapshot": snapshot, "expected_version": 0}
-        refused = server.post("/v1/import", json=body, headers={"Authorization": "Bearer c"})
-        assert refused.status_code == 403, refused.text
+        refused = server.post("/v1/import", json=body, headers={"Authorization": "Bearer l"})
+        assert refused.status_code == 403, refused.text  # a person, but no bank.obviate grant
         with pytest.raises(DomainError):
             store.get(WS, "old")
-        accepted = server.post("/v1/import", json={**body, "operation_id": "imp-2"},
-                               headers={"Authorization": "Bearer l"})
+        lead.grant_add("bank.obviate", grantee="courier")
+        dangling = {**snapshot, "entities": [{**e, "obviated": {**e["obviated"], "by": "no-such-record"}}
+                                             for e in snapshot["entities"]]}
+        broken = server.post("/v1/import", headers={"Authorization": "Bearer c"},
+                             json={**body, "operation_id": "imp-2", "snapshot": dangling})
+        assert broken.status_code == 422, broken.text
+        with pytest.raises(DomainError):
+            store.get(WS, "old")
+        accepted = server.post("/v1/import", json={**body, "operation_id": "imp-3"},
+                               headers={"Authorization": "Bearer c"})
         assert accepted.status_code == 200, accepted.text
         assert store.get(WS, "old")["obviated"]["by"] == "https://example.test/x"
 
@@ -339,3 +347,44 @@ def test_synced_banking_does_not_count_older_local_events_as_triggers():
     due = local.bank_list(due=True)
     assert [x["id"] for x in due] == ["dep"]
     assert "blocker" in due[0]["due_because"][0]
+
+
+# -- Round 4: three consistency fixes
+
+
+def test_over_http_a_person_cannot_be_demoted_singly_or_in_a_batch():
+    auth = {"l": {"workspace": WS, "principal": "lead"}}
+    with closing(Store(":memory:")) as store, TestClient(create_app(store, auth)) as server:
+        _store, lead, _courier = team(store)
+        lead.actor_add("Robin", type="person", id="robin")
+        for target, actor_type in (("robin", "agent"), ("lead", "service")):
+            op = {"operation_id": f"demote-{target}", "action": "identify",
+                  "payload": {"id": target, "actor_type": actor_type}, "expected_version": version(lead, target)}
+            single = server.post("/v1/operations", json=op, headers={"Authorization": "Bearer l"})
+            assert single.status_code == 403, single.text
+            batch = server.post("/v1/operations/batch", headers={"Authorization": "Bearer l"},
+                                json={"operations": [{**op, "operation_id": f"b-{target}"}], "atomic": True})
+            assert batch.status_code == 200 and not batch.json()["results"][0]["ok"], batch.text
+            assert batch.json()["results"][0]["error"]["code"] == "forbidden"
+        assert {a["id"] for a in lead.actors(type="person")} == {"lead", "robin"}
+        lead.actor_identify("robin", type="agent")  # locally a person still may
+
+
+def test_generic_cli_writes_carry_the_acting_identity(tmp_path, monkeypatch):
+    import json
+
+    from daymark import cli
+
+    db = str(tmp_path / "d.sqlite3")
+    store, _lead, _courier = team(Store(db))
+    store.close()
+    payload = tmp_path / "robin.json"
+    payload.write_text(json.dumps({"id": "robin", "kind": "actor", "title": "Robin", "actor_type": "person"}))
+    argv = ["create", "--operation-id", "add-robin", "--file", str(payload)]
+    assert cli.main(["--db", db, "--workspace", WS, "--as", "lead", *argv]) == 0
+    monkeypatch.setenv("DAYMARK_ACTOR", "robin")
+    payload.write_text(json.dumps({"id": "kit", "kind": "actor", "title": "Kit", "actor_type": "person"}))
+    argv = ["create", "--operation-id", "add-kit", "--file", str(payload)]
+    assert cli.main(["--db", db, "--workspace", WS, *argv]) == 0
+    with closing(Store(db)) as store:
+        assert {a["id"] for a in at(store, "lead").actors(type="person")} == {"lead", "robin", "kit"}

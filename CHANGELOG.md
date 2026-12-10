@@ -27,6 +27,7 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 - Fix the maintenance ritual: `to_reassess` read a `goals` list that `explore`
   never returns, so it was always empty. It now names the conditions whose
   advancing work finished since they were last assessed.
+- Fix (review round 4): over HTTP a person can no longer be demoted, an import of a new obviated record needs `bank.obviate` and a resolvable link, and generic `create`/`update`/`action` pass `--as`/`DAYMARK_ACTOR` (decision A30).
 - Stored task records gain `bank` and `obviated` fields (null when unused);
   databases upgrade in place.
 - Review fixes before release (daymark#16): `obviated` is set only by a new

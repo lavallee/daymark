@@ -1615,6 +1615,8 @@ def main(argv: list[str] | None = None) -> int:
                     action,
                     _json_file(args.file),
                     expected_version=args.expected_version,
+                    # The acting identity, as the plain verbs pass it; over --url the credential decides.
+                    **({} if args.url else {"actor": "agent" if args.actor is None else args.actor}),
                 )
             elif args.command == "import":
                 result = engine.import_snapshot(
