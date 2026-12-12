@@ -3,14 +3,471 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Daymark is a task system for AI agents handling a person's projects and life: hard deadlines kept apart from plans, recurring work, one rule for what is ready now, and reminders. One SQLite file, no cloud.">
-<title>Daymark — a task system that simplifies the complexities of real life</title>
+<title>Daymark — Local-first task ledger for humans and AI agents</title>
+<meta name="description" content="Daymark is a local-first SQLite task ledger for a person and their AI agents: hard deadlines kept apart from plans, one deterministic ready rule, and structured human-unlock asks.">
+<link rel="canonical" href="https://lavallee.github.io/daymark/">
+<link rel="alternate" type="text/markdown" href="llms.txt" title="LLM-friendly documentation">
+<meta property="og:title" content="Daymark — Local-first task ledger for humans and AI agents">
+<meta property="og:description" content="Hard deadlines kept apart from plans, one deterministic ready rule, multi-agent claims, and structured human-unlock asks in one SQLite file. No cloud or account required.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://lavallee.github.io/daymark/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Daymark — Local-first task ledger for humans and AI agents">
+<meta name="twitter:description" content="Hard deadlines kept apart from plans, one deterministic ready rule, and structured human-unlock asks in one SQLite file.">
 <link rel="icon" href="lib/artoo-kit/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="lib/artoo-kit/tokens.css">
 <link rel="stylesheet" href="lib/artoo-kit/base.css">
 <link rel="stylesheet" href="lib/artoo-kit/article.css">
 <link rel="stylesheet" href="lib/artoo-kit/components.css">
+<script>
+(function () {
+  var saved = null;
+  try { saved = localStorage.getItem('daymark-theme'); } catch (e) {}
+  var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+  if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+})();
+</script>
 <style>
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    --bg: #0d1117;
+    --surface: #151b23;
+    --surface-2: #1b222c;
+    --border: #2a323d;
+    --border-strong: #38414d;
+    --text: #e6eaf0;
+    --text-2: #c3cad5;
+    --muted: #8e98a7;
+    --accent: #4fc1c6;
+    --accent-strong: #7fd6d9;
+    --code-bg: #11161d;
+    --selection: #1d4f52;
+    color-scheme: dark;
+  }
+}
+
+/* Masthead */
+.article-masthead {
+  align-items: center;
+}
+.masthead-left {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.masthead-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.theme-toggle {
+  appearance: none;
+  background: var(--surface);
+  color: var(--text-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.25rem 0.6rem;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.theme-toggle:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.theme-toggle:focus-visible,
+.copy-btn:focus-visible,
+.step-tab:focus-visible,
+.view-btn:focus-visible,
+.step-nav-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Hero + Viewport 1 */
+.brochure-hero {
+  margin: var(--sp-6) 0 var(--sp-8);
+  display: grid;
+  gap: var(--sp-6);
+}
+.hero-pitch h1 {
+  font-size: clamp(1.9rem, 4vw, 2.75rem);
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  margin: var(--sp-2) 0 var(--sp-3);
+}
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+.meta-chip {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+}
+.hero-pitch .article-dek {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--text-lg);
+  max-width: 62ch;
+}
+
+/* Copyable Hero Command Bar */
+.cmd-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  background: var(--code-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: var(--sp-3) var(--sp-4);
+  margin-bottom: var(--sp-4);
+}
+.cmd-bar pre {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  line-height: 1.55;
+  overflow-x: auto;
+  flex: 1;
+}
+.cmd-prompt {
+  color: var(--accent);
+  user-select: none;
+  margin-right: 0.45rem;
+}
+.copy-btn {
+  appearance: none;
+  flex-shrink: 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.35rem 0.7rem;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.copy-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.copy-btn[data-copied="true"] {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+/* Primary Hero Links */
+.hero-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+}
+.hero-links a {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 550;
+  text-decoration: none;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.hero-links a:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.hero-links a.hero-link--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+[data-theme="dark"] .hero-links a.hero-link--primary {
+  color: #0d1117;
+}
+.hero-links a.hero-link--primary:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+/* Interactive 3-Step Handoff Stepper */
+.handoff-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.handoff-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.handoff-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.handoff-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 650;
+  font-family: var(--font-ui);
+}
+.handoff-source {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.handoff-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg);
+}
+.view-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.3rem 0.65rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.view-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: #ffffff;
+}
+[data-theme="dark"] .view-btn[aria-pressed="true"] {
+  color: #0d1117;
+}
+
+.step-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.step-tab {
+  appearance: none;
+  text-align: left;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: var(--sp-3) var(--sp-4);
+  cursor: pointer;
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  transition: background var(--dur-fast) var(--ease);
+}
+.step-tab:last-child {
+  border-right: 0;
+}
+.step-tab:hover {
+  background: var(--surface);
+}
+.step-tab[aria-selected="true"] {
+  background: var(--surface);
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+.step-tab__num {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  color: var(--accent);
+  margin-bottom: 0.15rem;
+}
+.step-tab__title {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 650;
+}
+.step-tab__desc {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  margin-top: 0.15rem;
+  line-height: 1.35;
+}
+
+.handoff-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-xs);
+}
+.state-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.state-pill--warn {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  color: var(--warn);
+}
+.state-pill--accent {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+}
+.state-pill--success {
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+  color: var(--success);
+}
+.step-nav {
+  display: flex;
+  gap: var(--sp-2);
+}
+.step-nav-btn {
+  appearance: none;
+  background: var(--surface-2);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.2rem 0.55rem;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.step-nav-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.step-nav-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.handoff-body {
+  padding: var(--sp-4);
+  background: var(--code-bg);
+}
+.handoff-summary {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}
+.handoff-code {
+  margin: 0;
+  padding: var(--sp-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.55;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Comparison Table */
+.compare-section {
+  margin-block: var(--sp-8);
+}
+.compare-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  margin: var(--sp-4) 0;
+}
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.compare-table th,
+.compare-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+.compare-table thead th {
+  background: var(--surface-2);
+  font-family: var(--font-ui);
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+}
+.compare-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.compare-table td:first-child {
+  font-weight: 650;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+/* Walkthrough & existing sections */
 pre { overflow-x: auto; padding: var(--sp-4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 footer { margin-block: var(--sp-12); padding-block: var(--sp-6); border-top: 1px solid var(--border); }
 main p a { text-decoration: underline; text-underline-offset: .15em; }
@@ -28,13 +485,122 @@ nav { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
 .situation-result ul { padding-inline-start: 1.25rem; }
 .situation-result li { padding-block: var(--sp-1); }
 .situation-result li span { display: inline-block; padding-inline-start: .5rem; font-size: .88em; }
-@media (max-width: 40rem) { .situations label { width: calc(100% - 2.5rem); } }
+
+@media (max-width: 48rem) {
+  .step-tabs { grid-template-columns: 1fr; }
+  .step-tab { border-right: 0; border-bottom: 1px solid var(--border); }
+  .cmd-bar { flex-direction: column; }
+}
+@media (max-width: 40rem) {
+  .situations label { width: calc(100% - 2.5rem); }
+}
 </style>
 </head>
 <body>
-<header class="article-masthead"><a class="article-masthead__name" href="#walkthrough">Daymark</a><span class="article-masthead__label">Python · SQLite · MIT</span></header>
-<main class="article">
-<div class="article-header"><h1>What can we do now?</h1><p class="article-dek">Daymark keeps a person's commitments across agent sessions. A deadline, a day you hope to work, and an idea awaiting your decision each get their own place.</p><nav aria-label="Project links"><a href="#walkthrough">Try the walkthrough</a><a href="#situation">Try a short afternoon list</a><a href="#start">Install Daymark</a><a href="#connect">Connect an assistant</a><a href="https://github.com/lavallee/daymark">Source</a><a href="https://github.com/lavallee/daymark/blob/v0.10.0/docs/agents.md">0.10.0 agent guide</a><a href="llms.txt">llms.txt</a></nav></div>
+<header class="article-masthead">
+  <div class="masthead-left">
+    <a class="article-masthead__name" href="#top">Daymark</a>
+    <span class="version-pill">v0.11.2</span>
+  </div>
+  <div class="masthead-right">
+    <span class="article-masthead__label">Python · SQLite · MIT</span>
+    <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Toggle color theme">Theme</button>
+  </div>
+</header>
+
+<main class="article" id="top">
+<section class="brochure-hero article-breakout" aria-label="Introduction and live handoff">
+  <div class="hero-pitch">
+    <div class="hero-meta">
+      <span class="version-pill">v0.11.2</span>
+      <span class="meta-chip">One SQLite file</span>
+      <span class="meta-chip">CLI · Python · MCP</span>
+      <span class="meta-chip">No cloud or account</span>
+    </div>
+    <h1>What can we do now?</h1>
+    <p class="article-dek">Daymark is a local-first commitment ledger for a person and their AI agents: hard deadlines kept apart from plans, one deterministic <code>ready</code> rule, and structured human-unlock asks across sessions.</p>
+
+    <div class="cmd-bar">
+      <pre><code id="hero-install-cmd"><span class="cmd-prompt">$</span>uv tool install "git+https://github.com/lavallee/daymark.git@v0.11.2"
+<span class="cmd-prompt">$</span>daymark ready --json</code></pre>
+      <button type="button" class="copy-btn" id="copy-hero-btn" data-copy-target="hero">Copy</button>
+    </div>
+
+    <nav class="hero-links" aria-label="Project links">
+      <a class="hero-link--primary" href="https://github.com/lavallee/daymark">GitHub</a>
+      <a href="#walkthrough">Walkthrough</a>
+      <a href="https://github.com/lavallee/daymark/blob/v0.11.2/docs/mcp.md">MCP Docs</a>
+      <a href="llms.txt">llms.txt</a>
+      <a href="#compare">Compare</a>
+      <a href="https://github.com/lavallee/daymark/blob/v0.11.2/docs/agents.md">Agent Guide</a>
+    </nav>
+  </div>
+
+  <div class="handoff-card" id="handoff" aria-labelledby="handoff-title">
+    <div class="handoff-header">
+      <div class="handoff-title-wrap">
+        <h2 class="handoff-title" id="handoff-title">Interactive 2-Agent + Human Unlock Handoff</h2>
+        <a class="handoff-source" href="https://github.com/lavallee/daymark/blob/v0.11.2/examples/agent-handoff.sh">examples/agent-handoff.sh</a>
+      </div>
+      <div class="handoff-controls">
+        <div class="view-toggle" role="group" aria-label="Output format">
+          <button type="button" class="view-btn" id="view-human" aria-pressed="true">Human CLI</button>
+          <button type="button" class="view-btn" id="view-json" aria-pressed="false">--json</button>
+        </div>
+        <button type="button" class="copy-btn" id="copy-step-btn">Copy</button>
+      </div>
+    </div>
+
+    <div class="step-tabs" role="tablist" aria-label="Handoff steps">
+      <button type="button" class="step-tab" role="tab" id="tab-step-1" aria-selected="true" aria-controls="handoff-panel" data-step="0">
+        <span class="step-tab__num">Step 1 · agent-a</span>
+        <span class="step-tab__title">File unlock ask + queue deploy</span>
+        <span class="step-tab__desc">Structured <code>--kind approve</code> ask with <code>--recommend 1</code>; <code>deploy-docs</code> waits.</span>
+      </button>
+      <button type="button" class="step-tab" role="tab" id="tab-step-2" aria-selected="false" aria-controls="handoff-panel" data-step="1">
+        <span class="step-tab__num">Step 2 · marc</span>
+        <span class="step-tab__title">Review inbox &amp; approve</span>
+        <span class="step-tab__desc">Reads <code>inbox --for marc</code>, answers with <code>--choice 1</code>, closes unlock.</span>
+      </button>
+      <button type="button" class="step-tab" role="tab" id="tab-step-3" aria-selected="false" aria-controls="handoff-panel" data-step="2">
+        <span class="step-tab__num">Step 3 · agent-b</span>
+        <span class="step-tab__title">Claim &amp; ship unblocked work</span>
+        <span class="step-tab__desc"><code>deploy-docs</code> appears in <code>ready --json</code>, gets claimed and completed.</span>
+      </button>
+    </div>
+
+    <div class="handoff-state">
+      <div class="state-pills" id="handoff-pills" aria-live="polite">
+        <span class="state-pill state-pill--warn">unlock-dns: waiting on marc (2m)</span>
+        <span class="state-pill">deploy-docs: held (after unlock-dns)</span>
+      </div>
+      <div class="step-nav">
+        <button type="button" class="step-nav-btn" id="step-prev" disabled>Prev</button>
+        <button type="button" class="step-nav-btn" id="step-next">Next</button>
+      </div>
+    </div>
+
+    <div class="handoff-body" id="handoff-panel" role="tabpanel" aria-labelledby="tab-step-1">
+      <p class="handoff-summary" id="handoff-summary">Agent A files a structured approval ask for Marc with a recommended option and queues <code>deploy-docs</code> behind it. Nothing is ready for agents yet.</p>
+      <pre class="handoff-code"><code id="handoff-output">$ daymark --as agent-a ask unlock-dns \
+  "Approve DNS cutover for docs.example.com?" \
+  --to marc --kind approve --recommend 1 \
+  --intent "Domain owner (2 min): unlocks automated v1.2 docs cutover" \
+  --end-state "docs.example.com serves v1.2" \
+  --option "Approve cutover now" \
+  --option "Hold until tomorrow"
+unlock-dns  Approve docs.example.com DNS cutover  [question for marc; due 2026-12-14; move:answer; 2m]
+
+$ daymark --as agent-a add "Run v1.2 docs cutover and smoke check" \
+  --id deploy-docs --project launch --after unlock-dns --move agent --assignee agent-b
+deploy-docs  Run v1.2 docs cutover and smoke check  [move:agent; after unlock-dns]
+
+$ daymark ready --move agent
+Nothing is ready for these filters. Repeat with --explain to see what is held.</code></pre>
+    </div>
+  </div>
+</section>
+
 <!-- daymark:walkthrough -->
 <section aria-labelledby="walkthrough"><h2 id="walkthrough">Plan an event</h2>
 <p>It is May 1. The venue needs a deposit by May 8. The invitation needs a draft and an approval. Someone has suggested a poster. Explore the same workspace from four points of view.</p>
@@ -94,7 +660,47 @@ approve  Approve invitation  [move:person; after draft]</code></pre></details>
 <p>These choices apply to this answer. If the person asks to keep a routine, the agent can save it for a later session.</p>
 </section>
 <!-- /daymark:walkthrough -->
-<section aria-labelledby="start"><h2 id="start">Try it in an empty folder</h2><p>Install the CLI with uv and Python 3.11 or newer. The example stores its tasks in a SQLite file in the current folder.</p><pre><code>uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.10.0"
+
+<section class="compare-section article-breakout" id="compare" aria-labelledby="compare-title">
+  <h2 id="compare-title">How Daymark compares</h2>
+  <p>Pick the tool that matches the job. Daymark is intentionally focused and skips team sprint boards, hosted sync, and fuzzy natural-language date guessing.</p>
+  <div class="compare-wrap">
+    <table class="compare-table">
+      <thead>
+        <tr>
+          <th scope="col">Alternative</th>
+          <th scope="col">Pick it instead when…</th>
+          <th scope="col">Where Daymark fits</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Linear</td>
+          <td>You have an engineering org running sprints, GitHub PR sync, roadmaps, and hosted team triage.</td>
+          <td>Local-first SQLite commitment ledger for a person and their agents, with no account or SaaS required.</td>
+        </tr>
+        <tr>
+          <td>Todoist</td>
+          <td>You want polished mobile/web apps, natural-language date parsing, and turnkey push notifications out of the box.</td>
+          <td>Strict date grammar, explicit <code>deadline</code> vs <code>planned</code>, agent claims, and structured human-unlock asks (<code>--json</code> + MCP).</td>
+        </tr>
+        <tr>
+          <td><code>TODO.md</code></td>
+          <td>A single person needs a zero-tool checklist inside one repo with no dependencies, claims, or history.</td>
+          <td>Typed readiness (<code>ready</code>), dependency graphs, multi-agent claims, idempotent <code>op</code> retries, and an auditable event log.</td>
+        </tr>
+        <tr>
+          <td>Beads</td>
+          <td>You want a git-backed issue tracker built specifically for coding-agent bug/feature queues inside a repository.</td>
+          <td>Cross-session personal commitments, human approvals/unlocks, deadlines, and life/project work outside a single codebase.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>See the full <a href="https://github.com/lavallee/daymark/blob/v0.11.2/docs/comparison.md">product comparison</a> or run <a href="https://github.com/lavallee/daymark/blob/v0.11.2/examples/agent-handoff.sh"><code>examples/agent-handoff.sh</code></a> locally.</p>
+</section>
+
+<section aria-labelledby="start"><h2 id="start">Try it in an empty folder</h2><p>Install the CLI with uv and Python 3.11 or newer. The example stores its tasks in a SQLite file in the current folder.</p><pre><code>uv tool install "git+https://github.com/lavallee/daymark.git@v0.11.2"
 daymark init --here
 daymark add "Draft invitation" --id draft --plan tomorrow --move agent
 daymark add "Approve invitation" --id approve --after draft --move person
@@ -111,8 +717,265 @@ daymark --as planner onboard --mcp-config codex</code></pre>
 <section aria-labelledby="projects"><h2 id="projects">Projects, as plain or as structured as the work needs</h2><p>Start with a list of tasks. A move might need milestones, costs and packing stages. A release might need epics and points. Each project chooses its own structure. One plan shows its members, their order, and the work holding them up.</p></section>
 <section aria-labelledby="existing-tools"><h2 id="existing-tools">When another tool owns the work</h2><p>The engineering team can keep a fix in Beads while the coordinator keeps the proof deadline in Daymark. An agent checks the ticket and records what its status means for the proof. A source reference lets the next session find the same follow-up.</p></section>
 <section aria-labelledby="embed"><h2 id="embed">Embed it or run it</h2><p>Use the Python library with a caller-owned SQLite connection to keep task changes inside your application's transaction, or run the optional authenticated HTTP service. Operation identities and expected versions make retries safe and stale writes explicit.</p></section>
-<section aria-labelledby="status"><h2 id="status">Status</h2><p>The install example and afternoon walkthrough use Daymark 0.10.0. Each local database is independent. To share one workspace across machines, connect to the same authenticated service. The included reminder worker records outcomes locally.</p><p>Read the <a href="https://github.com/lavallee/daymark/blob/main/README.md">quickstart</a>, <a href="https://github.com/lavallee/daymark/blob/main/CHANGELOG.md">changelog</a>, <a href="https://github.com/lavallee/daymark/blob/main/docs/decisions.md">decisions</a>, and <a href="https://github.com/lavallee/daymark/blob/main/SECURITY.md">security policy</a> before integrating.</p></section>
-<footer><p>Daymark is open source under the <a href="https://github.com/lavallee/daymark/blob/main/LICENSE">MIT license</a>.</p></footer>
+<section aria-labelledby="status"><h2 id="status">Status</h2><p>The install example, handoff demo, and afternoon walkthrough use Daymark v0.11.2. Each local database is independent. To share one workspace across machines, connect to the same authenticated service. The included reminder worker records outcomes locally.</p><p>Read the <a href="https://github.com/lavallee/daymark/blob/main/README.md">quickstart</a>, <a href="https://github.com/lavallee/daymark/blob/main/CHANGELOG.md">changelog</a>, <a href="https://github.com/lavallee/daymark/blob/main/docs/decisions.md">decisions</a>, and <a href="https://github.com/lavallee/daymark/blob/main/SECURITY.md">security policy</a> before integrating.</p></section>
+<footer><p>Daymark is open source under the <a href="https://github.com/lavallee/daymark/blob/main/LICENSE">MIT license</a> · <a href="https://github.com/lavallee/daymark">GitHub</a> · <a href="llms.txt">llms.txt</a></p></footer>
 </main>
+
+<script>
+(function () {
+  var HERO_CMD = 'uv tool install "git+https://github.com/lavallee/daymark.git@v0.11.2"\ndaymark ready --json';
+
+  var STEPS = [
+    {
+      tabId: 'tab-step-1',
+      summary: 'Agent A files a structured approval ask for Marc with a recommended option and queues deploy-docs behind it. Nothing is ready for agents yet.',
+      pills: [
+        { text: 'unlock-dns: waiting on marc (2m)', tone: 'warn' },
+        { text: 'deploy-docs: held (after unlock-dns)', tone: 'neutral' }
+      ],
+      human: [
+        '$ daymark --as agent-a ask unlock-dns \\',
+        '  "Approve DNS cutover for docs.example.com?" \\',
+        '  --to marc --kind approve --recommend 1 \\',
+        '  --intent "Domain owner (2 min): unlocks automated v1.2 docs cutover" \\',
+        '  --end-state "docs.example.com serves v1.2" \\',
+        '  --option "Approve cutover now" \\',
+        '  --option "Hold until tomorrow"',
+        'unlock-dns  Approve docs.example.com DNS cutover  [question for marc; due 2026-12-14; move:answer; 2m]',
+        '',
+        '$ daymark --as agent-a add "Run v1.2 docs cutover and smoke check" \\',
+        '  --id deploy-docs --project launch --after unlock-dns --move agent --assignee agent-b',
+        'deploy-docs  Run v1.2 docs cutover and smoke check  [move:agent; after unlock-dns]',
+        '',
+        '$ daymark ready --move agent',
+        'Nothing is ready for these filters. Repeat with --explain to see what is held.'
+      ].join('\n'),
+      json: [
+        '$ daymark ready --move agent --explain --json',
+        '{',
+        '  "filters": { "move": "agent", "scope": null },',
+        '  "held_count": 1,',
+        '  "ready": [],',
+        '  "ready_count": 0,',
+        '  "reasons": {',
+        '    "dependencies": {',
+        '      "count": 1,',
+        '      "examples": ["deploy-docs"]',
+        '    }',
+        '  }',
+        '}'
+      ].join('\n')
+    },
+    {
+      tabId: 'tab-step-2',
+      summary: 'Marc checks his inbox, sees the structured approval ask with options and intent, answers with --choice 1, and closes unlock-dns.',
+      pills: [
+        { text: 'unlock-dns: completed (choice 1)', tone: 'success' },
+        { text: 'deploy-docs: unblocked', tone: 'accent' }
+      ],
+      human: [
+        '$ daymark inbox --for marc',
+        'inbox for marc: 1 waiting',
+        '  answer  unlock-dns  Approve DNS cutover for docs.example.com?  (from agent-a)',
+        'cursor 8',
+        'Next read: daymark inbox --for marc --after 8',
+        '',
+        '$ daymark --as marc answer unlock-dns "Approved — proceed with cutover." --choice 1',
+        'unlock-dns  Approve docs.example.com DNS cutover  [due 2026-12-14; move:answer; 2m]',
+        '',
+        '$ daymark --as marc done unlock-dns --note "DNS cutover approved."',
+        'unlock-dns  Approve docs.example.com DNS cutover  [completed; due 2026-12-14; move:answer; 2m]'
+      ].join('\n'),
+      json: [
+        '$ daymark inbox --for marc --json',
+        '{',
+        '  "for": "marc",',
+        '  "cursor": 8,',
+        '  "waking": 1,',
+        '  "to_answer": [',
+        '    {',
+        '      "id": "unlock-dns",',
+        '      "from": "agent-a",',
+        '      "response_kind": "approve",',
+        '      "question": "Approve DNS cutover for docs.example.com?",',
+        '      "intent": "Domain owner (2 min): unlocks automated v1.2 docs cutover",',
+        '      "end_state": "docs.example.com serves v1.2",',
+        '      "options": ["Approve cutover now", "Hold until tomorrow"],',
+        '      "title": "Approve docs.example.com DNS cutover",',
+        '      "version": 3',
+        '    }',
+        '  ],',
+        '  "answered": [],',
+        '  "to_do": [],',
+        '  "more": false',
+        '}'
+      ].join('\n')
+    },
+    {
+      tabId: 'tab-step-3',
+      summary: 'Agent B queries daymark ready --move agent --json, sees deploy-docs unblocked, claims it for 30 minutes, and completes it with a verification note.',
+      pills: [
+        { text: 'unlock-dns: completed', tone: 'success' },
+        { text: 'deploy-docs: completed by agent-b', tone: 'success' }
+      ],
+      human: [
+        '$ daymark ready --move agent',
+        'deploy-docs  Run v1.2 docs cutover and smoke check  [move:agent; after unlock-dns]',
+        '',
+        '$ daymark --as agent-b claim deploy-docs --minutes 30',
+        'deploy-docs  Run v1.2 docs cutover and smoke check  [move:agent; claimed by agent-b; after unlock-dns]',
+        '',
+        '$ daymark --as agent-b done deploy-docs --note "Cutover verified on docs.example.com."',
+        'deploy-docs  Run v1.2 docs cutover and smoke check  [completed; move:agent; after unlock-dns]'
+      ].join('\n'),
+      json: [
+        '$ daymark ready --move agent --json',
+        '[',
+        '  {',
+        '    "id": "deploy-docs",',
+        '    "kind": "task",',
+        '    "status": "open",',
+        '    "title": "Run v1.2 docs cutover and smoke check",',
+        '    "project_id": "launch",',
+        '    "assignee_id": "agent-b",',
+        '    "next_move": "agent",',
+        '    "depends_on": ["unlock-dns"],',
+        '    "version": 1,',
+        '    "why": "no date"',
+        '  }',
+        ']'
+      ].join('\n')
+    }
+  ];
+
+  var stepIndex = 0;
+  var viewMode = 'human';
+
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.step-tab'));
+  var panel = document.getElementById('handoff-panel');
+  var summaryEl = document.getElementById('handoff-summary');
+  var outputEl = document.getElementById('handoff-output');
+  var pillsEl = document.getElementById('handoff-pills');
+  var prevBtn = document.getElementById('step-prev');
+  var nextBtn = document.getElementById('step-next');
+  var viewHumanBtn = document.getElementById('view-human');
+  var viewJsonBtn = document.getElementById('view-json');
+  var copyHeroBtn = document.getElementById('copy-hero-btn');
+  var copyStepBtn = document.getElementById('copy-step-btn');
+  var themeBtn = document.getElementById('theme-toggle');
+
+  function renderStep() {
+    var step = STEPS[stepIndex];
+    tabs.forEach(function (tab, idx) {
+      tab.setAttribute('aria-selected', idx === stepIndex ? 'true' : 'false');
+    });
+    panel.setAttribute('aria-labelledby', step.tabId);
+    summaryEl.textContent = step.summary;
+    outputEl.textContent = viewMode === 'json' ? step.json : step.human;
+    pillsEl.textContent = '';
+    step.pills.forEach(function (pill) {
+      var span = document.createElement('span');
+      span.className = 'state-pill' + (pill.tone !== 'neutral' ? ' state-pill--' + pill.tone : '');
+      span.textContent = pill.text;
+      pillsEl.appendChild(span);
+    });
+    prevBtn.disabled = stepIndex === 0;
+    nextBtn.disabled = stepIndex === STEPS.length - 1;
+    viewHumanBtn.setAttribute('aria-pressed', viewMode === 'human' ? 'true' : 'false');
+    viewJsonBtn.setAttribute('aria-pressed', viewMode === 'json' ? 'true' : 'false');
+  }
+
+  function copyText(text, button) {
+    function markCopied() {
+      var prev = button.textContent;
+      button.textContent = 'Copied';
+      button.setAttribute('data-copied', 'true');
+      window.setTimeout(function () {
+        button.textContent = prev;
+        button.removeAttribute('data-copied');
+      }, 1500);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(markCopied).catch(function () {
+        fallbackCopy(text, markCopied);
+      });
+    } else {
+      fallbackCopy(text, markCopied);
+    }
+  }
+
+  function fallbackCopy(text, done) {
+    var area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    try {
+      document.execCommand('copy');
+      done();
+    } catch (e) {}
+    document.body.removeChild(area);
+  }
+
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      stepIndex = Number(tab.getAttribute('data-step')) || 0;
+      renderStep();
+    });
+    tab.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        stepIndex = (stepIndex + 1) % STEPS.length;
+        renderStep();
+        tabs[stepIndex].focus();
+      } else if (ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        stepIndex = (stepIndex - 1 + STEPS.length) % STEPS.length;
+        renderStep();
+        tabs[stepIndex].focus();
+      }
+    });
+  });
+
+  prevBtn.addEventListener('click', function () {
+    if (stepIndex > 0) { stepIndex -= 1; renderStep(); }
+  });
+  nextBtn.addEventListener('click', function () {
+    if (stepIndex < STEPS.length - 1) { stepIndex += 1; renderStep(); }
+  });
+  viewHumanBtn.addEventListener('click', function () {
+    viewMode = 'human';
+    renderStep();
+  });
+  viewJsonBtn.addEventListener('click', function () {
+    viewMode = 'json';
+    renderStep();
+  });
+  copyHeroBtn.addEventListener('click', function () {
+    copyText(HERO_CMD, copyHeroBtn);
+  });
+  copyStepBtn.addEventListener('click', function () {
+    var step = STEPS[stepIndex];
+    copyText(viewMode === 'json' ? step.json : step.human, copyStepBtn);
+  });
+
+  function syncThemeLabel() {
+    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    themeBtn.textContent = isDark ? 'Light' : 'Dark';
+  }
+  themeBtn.addEventListener('click', function () {
+    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    var next = isDark ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('daymark-theme', next); } catch (e) {}
+    syncThemeLabel();
+  });
+
+  syncThemeLabel();
+  renderStep();
+})();
+</script>
 </body>
 </html>
