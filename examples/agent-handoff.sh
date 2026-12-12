@@ -55,7 +55,7 @@ echo "--- Marc's inbox (--json view) ---"
 "$DAYMARK" inbox --for marc --json
 
 echo "=== 2. marc answers the unlock ask and closes it ==="
-"$DAYMARK" --as marc answer unlock-dns --choice 1 "Approved — proceed with cutover."
+"$DAYMARK" --as marc answer unlock-dns "Approved — proceed with cutover." --choice 1
 "$DAYMARK" --as marc done unlock-dns --note "DNS cutover approved."
 
 echo "=== 3. agent-b claims and completes the unblocked task ==="
