@@ -4,6 +4,8 @@
 It keeps deadlines, plans, dependencies and suggestions distinct so a new
 session can pick up the work. It needs one SQLite file and no account or model.
 
+[Interactive Docs](https://lavallee.github.io/daymark/) · [Examples](examples/) · [`llms.txt`](llms.txt) · [Agent Guide](docs/agents.md) · [MCP Setup](docs/mcp.md)
+
 Keep code fixes in your existing tracker. Daymark can hold your follow-up,
 such as booking a proof after the fix is verified.
 [Tracker example](docs/work-and-life.md#what-daymark-learned-from-beads)
@@ -20,11 +22,12 @@ waits for the draft. An idea for a poster stays a suggestion.
 Install the CLI with Python 3.11 or newer and uv:
 
 ```sh
-uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.10.0"
+uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.11.0"
 ```
 
 Run these commands in a new directory with the default database settings.
-`init --here` gives this example its own database.
+`init --here` gives this example its own database. (Standalone runnable scripts
+live in [`examples/`](examples/).)
 
 ```sh
 daymark init --here
@@ -59,7 +62,7 @@ see [the five-minute MCP walkthrough](docs/mcp.md#connect-two-agents-in-five-min
 For an enforced read-only session, `daymark onboard --mcp-config claude` or `daymark onboard --mcp-config codex`
 prints the launcher for the installation and workspace you selected.
 For commands supported by the tagged install above, see the
-[0.10.0 agent guide](https://github.com/lavallee/daymark/blob/v0.10.0/docs/agents.md).
+[0.11.0 agent guide](https://github.com/lavallee/daymark/blob/v0.11.0/docs/agents.md).
 
 | You want | Command |
 | --- | --- |
@@ -221,9 +224,18 @@ each strategy.
 - **Safety.** Entity writes carry an operation ID and an expected version, so
   retries are harmless and stale writes are refused rather than merged.
 
+## Non-goals
+
+Daymark is intentionally focused. Do **not** use Daymark for:
+
+- **Code issue tracking or PR queues:** Keep bugs and sprint tickets in GitHub Issues, Linear, or Beads; use Daymark for human commitments and cross-session follow-ups.
+- **Fuzzy natural-language date guessing:** Dates follow a strict, deterministic grammar and refuse ambiguous input rather than guessing.
+- **Turnkey push-notification delivery:** The core records reminder states locally; external email/SMS/push delivery is owned by your embedding application or sink.
+- **Prescriptive methodology lock-in:** Workspaces start plain and adopt strategies or board stages only when you ask for them.
+
 ## Install from source
 
-The Python import is `daymark`; the distribution is `daymark-core`. The tagged release is 0.10.0.
+The Python import is `daymark`; the distribution is `daymark-core`. The tagged release is 0.11.0.
 Use `daymark --version` to tell which CLI your agent will run. Both require
 Python 3.11 or newer.
 

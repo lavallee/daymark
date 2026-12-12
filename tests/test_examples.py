@@ -1,0 +1,63 @@
+"""Smoke tests verifying the standalone examples stay runnable."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _daymark_bin() -> str:
+    candidate = Path(sys.executable).with_name("daymark")
+    return str(candidate) if candidate.exists() else "daymark"
+
+
+def test_python_embedded_example() -> None:
+    script = REPO_ROOT / "examples" / "python-embedded.py"
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Ready for agent: ['draft']" in result.stdout
+    assert "Ready for person:" in result.stdout
+    assert "approve" in result.stdout
+
+
+def test_cli_quickstart_example() -> None:
+    script = REPO_ROOT / "examples" / "cli-quickstart.sh"
+    env = {**os.environ, "DAYMARK_BIN": _daymark_bin()}
+    result = subprocess.run(
+        ["bash", str(script)],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "draft" in result.stdout
+    assert "approve" in result.stdout
+    assert "Draft is in the event folder." in result.stdout
+
+
+def test_project_board_example() -> None:
+    script = REPO_ROOT / "examples" / "project-board.sh"
+    env = {**os.environ, "DAYMARK_BIN": _daymark_bin()}
+    result = subprocess.run(
+        ["bash", str(script)],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Move house" in result.stdout
+    assert "cost=180" in result.stdout

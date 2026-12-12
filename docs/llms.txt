@@ -1,22 +1,99 @@
-# Daymark
+# Daymark (`daymark-core`)
 
-> Daymark keeps one person's commitments across agent sessions. Plans, deadlines, earliest starts and hoped-for finishes carry different meanings. An agent can recover a handoff, propose work for a person to decide on, and adapt advice to a request. The core uses SQLite and Python 3.11 or newer.
+> Local-first SQLite task, deadline, plan, recurrence, and reminder system for a person and their agents. Zero account or model required; Python >= 3.11; MIT license.
 
-Check `daymark --version`. The tagged source release is 0.10.0. For the guide that matches your installed CLI, run `daymark onboard --skill`.
+- Docs: https://lavallee.github.io/daymark/
+- Repo: https://github.com/lavallee/daymark
+- Current tagged release: `v0.11.0` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
 
-## Start here
+## Install
 
-- [Agent guide](agents.md) covers first use, dates, reading, writing, errors and safe retries.
-- [Tagged 0.10.0 agent guide](https://github.com/lavallee/daymark/blob/v0.10.0/docs/agents.md) matches the release install.
-- [MCP clients](mcp.md) covers a read-only first connection, scoped pickup, structured results and recovery after a lost reply.
-- [Review a Todoist CSV](todoist-csv.md) covers same-title rows, schedules and confirmed source links.
-- [Working with a person's preferences](working-preferences.md) covers one answer, a standing workspace choice and a personal choice that expires.
-- [Work and life](work-and-life.md) shows how Daymark can work beside Beads, Things and Todoist.
-- [Operations](operations.md) covers authenticated HTTP, recording reminders, transfers and restoring a backup.
-- [Architecture](architecture.md) and [strategy extensions](strategy-plugins.md) explain which facts belong in the engine and how a host can supply another way of working.
+```sh
+uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.11.0"
+# Once published to PyPI:
+# uvx --from daymark-core daymark --version
+# uv tool install daymark-core
+```
 
-## Evidence and source
+Optional extras: `daymark-core[client]` (HTTP client), `daymark-core[service]` (FastAPI/uvicorn HTTP service).
 
-- [Agent journeys](research/agent-journeys.md) includes a reproducible synthetic client evaluation.
-- [MCP trials](research/mcp-client-trials.md) records the actual clients, outcomes and limits.
-- [Project source and installation](https://github.com/lavallee/daymark) provides the README and release tags.
+## Quickstart
+
+```sh
+daymark init --here
+daymark add "Pay venue deposit" --id deposit --due +7d --move person
+daymark add "Draft invitation" --id draft --plan tomorrow --move agent
+daymark add "Approve invitation" --id approve --after draft --move person
+daymark propose "Design a poster" --id poster
+daymark ready --move agent
+daymark done draft --note "Draft is in the event folder."
+```
+
+## Core CLI Commands
+
+Every read/write command supports `--json`, `--db PATH`, `--workspace NAME`, and `--as ACTOR`. Errors return stable codes (`not_found`, `conflict`, `invalid`) with matching non-zero exit codes.
+
+- `daymark prime` — session startup summary: workspace, ready work, waits, and remembered facts.
+- `daymark ready [--move person|agent|question] [--scope S] [--project P] [--explain]` — actionable tasks right now.
+- `daymark agenda [--days N] [--scope S]` — overdue, today, upcoming, waiting, and proposed items.
+- `daymark show ID` — full task detail, blockers, notes, and history.
+- `daymark add "Title" [--id ID] [--due D] [--plan D] [--start D] [--every R] [--after ID] [--move M] [--scope S] [--project P]` — create a task.
+- `daymark propose "Title"` — suggest work awaiting person acceptance (`accept` / `dismiss`).
+- `daymark claim ID` / `daymark release ID` — lease a task so parallel agents do not collide.
+- `daymark done ID [--note TEXT]` / `daymark skip ID` — complete a task or skip one recurring round.
+- `daymark wait ID --on WHO` / `daymark defer ID D` — park on someone or hide until a date.
+- `daymark note ID "text"` / `daymark remember "fact"` — append task notes or durable workspace facts.
+- `daymark plan PROJECT [--by stage|milestone]` / `daymark move ID --stage S [--after X]` — project board view & ordering.
+- `daymark onboard [--write AGENTS.md] [--mcp-config claude|codex] [--skill]` — emit agent instructions, MCP config, or bundled skill.
+- `daymark where --json` — inspect database selection without opening SQLite.
+
+## MCP Server (`daymark mcp`)
+
+`daymark mcp` serves 6 stdio tools with zero extra dependencies (`--read-only` exposes only `daymark_prime` and `daymark_view`):
+
+- `daymark_prime` — check database, workspace, actor, and current work (`{"brief": true}` for compact check).
+- `daymark_view` — read views (`ready`, `agenda`, `show`, `find`, `activity`, `explore`, `advise`, `profiles`, `projects`); pass `"json": true` for `structuredContent`.
+- `daymark_add` — capture a task or proposal (`"proposed": true`); always supply a stable `"op"`.
+- `daymark_edit` — update fields with `"expected_version"` and `"op"`.
+- `daymark_act` — `claim`, `take`, `release`, `done`, `skip`, `wait`, `resume`, `accept`, `dismiss`, `remind`, `undo`, `unarchive`, `use_profile`, `restore_profile`.
+- `daymark_remember` — store a durable workspace fact.
+
+Generate editor MCP config:
+
+```sh
+daymark --db "$db" --workspace my-ws --as reviewer onboard --mcp-config claude
+daymark --db "$db" --workspace my-ws --as planner onboard --mcp-config codex
+```
+
+## Public Python API
+
+```python
+from contextlib import closing
+from daymark import Store, Tasks, DomainError
+
+with closing(Store("daymark.sqlite3")) as store:
+    tasks = Tasks(store, workspace="default", actor="planner")
+    tasks.add("Renew passport", due="2030-05-03", priority=1, op="passport-2030")
+    for task in tasks.ready():
+        print(task["id"], task["title"])
+```
+
+Low-level engine: `store.execute(workspace, op_id, verb, payload, expected_version=0)` participates in caller-owned `sqlite3.Connection` transactions via savepoints. Remote HTTP: `from daymark import Client, Tasks, ClientError`.
+
+## Common Pitfalls
+
+1. **Strict date grammar:** Accepted forms are `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM`, `tomorrow`, `fri`, `+3d`, `fri 09:00`. Daymark never guesses free-form dates; invalid dates fail with code `invalid`.
+2. **Deadlines vs plans:** `--due` is a hard cutoff (can become overdue); `--plan` is an intention that leaves the task actionable today. Moving a plan never moves a deadline.
+3. **Workspace isolation:** Workspaces are hard boundaries even inside one SQLite file; verify with `daymark where --json` or `daymark_prime` before writing.
+4. **Idempotent writes (`op` & `expected_version`):** Always pass a distinct `op` per new intent and reuse the exact same `op` on retry; pass `expected_version` (and `review_token` where available) on updates to prevent lost updates (`conflict`).
+5. **Read-only MCP requires an existing DB:** `daymark mcp --read-only` refuses missing databases; run `daymark init --here` first.
+
+## Documentation
+
+- [Agent guide](agents.md) — first use, dates, reading, writing, errors, and safe retries
+- [MCP clients](mcp.md) — read-only first connection, scoped pickup, structured results, and recovery
+- [Working with a person's preferences](working-preferences.md) — standing workspace choices and expiring adjustments
+- [Work and life](work-and-life.md) — how Daymark works beside Beads, Things, and Todoist
+- [Operations](operations.md) — authenticated HTTP service, recording reminders, transfers, and backups
+- [Architecture](architecture.md) and [strategy extensions](strategy-plugins.md) — kernel contract and pluggable strategies
+- [Todoist CSV](todoist-csv.md) — importing schedules and confirmed source links
