@@ -233,6 +233,17 @@ Daymark is intentionally focused. Do **not** use Daymark for:
 - **Turnkey push-notification delivery:** The core records reminder states locally; external email/SMS/push delivery is owned by your embedding application or sink.
 - **Prescriptive methodology lock-in:** Workspaces start plain and adopt strategies or board stages only when you ask for them.
 
+## How Daymark compares
+
+| Alternative | Pick it instead when… | Where Daymark fits |
+| --- | --- | --- |
+| **Linear** | You have an engineering org running sprints, GitHub PR sync, roadmaps, and hosted team triage. | Local-first SQLite commitment ledger for a person and their agents, with no account or SaaS required. |
+| **Todoist** | You want polished mobile/web apps, natural-language date parsing, and turnkey push notifications out of the box. | Strict date grammar, explicit `deadline` vs `planned`, agent claims, and structured human-unlock asks (`--json` + MCP). |
+| **`TODO.md`** | A single person needs a zero-tool checklist inside one repo with no dependencies, claims, or history. | Typed readiness (`ready`), dependency graphs, multi-agent claims, idempotent `op` retries, and an auditable event log. |
+| **Beads** | You want a git-backed issue tracker built specifically for coding-agent bug/feature queues inside a repository. | Cross-session personal commitments, human approvals/unlocks, deadlines, and life/project work outside a single codebase. |
+
+See [product comparison](https://github.com/lavallee/daymark/blob/main/docs/comparison.md) and [`examples/agent-handoff.sh`](examples/agent-handoff.sh) for a runnable 2-agent + human unlock walkthrough.
+
 ## Install from source
 
 The Python import is `daymark`; the distribution is `daymark-core`. The tagged release is 0.11.1.
