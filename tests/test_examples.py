@@ -61,3 +61,22 @@ def test_project_board_example() -> None:
     assert result.returncode == 0, result.stderr
     assert "Move house" in result.stdout
     assert "cost=180" in result.stdout
+
+
+def test_agent_handoff_example() -> None:
+    script = REPO_ROOT / "examples" / "agent-handoff.sh"
+    env = {**os.environ, "DAYMARK_BIN": _daymark_bin()}
+    result = subprocess.run(
+        ["bash", str(script)],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Approve DNS cutover for docs.example.com?" in result.stdout
+    assert '"response_kind": "approve"' in result.stdout
+    assert "claimed by agent-b" in result.stdout
+    assert "Cutover verified on docs.example.com." in result.stdout
+    assert '"status": "completed"' in result.stdout
