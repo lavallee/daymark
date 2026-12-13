@@ -66,6 +66,14 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
   limit: a synced change that returns to the watched state is not detected
   (decision A30 amended).
 
+## [0.11.2] - 2026-12-12
+
+- Add 2-agent + human unlock handoff demo (`examples/agent-handoff.sh`) and trade-off comparison matrix (#18).
+
+## [0.11.1] - 2026-12-12
+
+- Refresh `llms.txt` and `docs/llms.txt`, fix `v0.11.0` version drift across docs, add runnable examples with automated smoke tests (`tests/test_examples.py`), and add an OIDC PyPI publish workflow template (#17).
+
 ## [0.11.0] - 2026-12-08
 
 - Add Product Management layer: `product` project preset (parked `triage`,

@@ -1,0 +1,44 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-daymark-core
+      url: https://pypi.org/p/daymark-core
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - name: Verify locked release tree
+        run: uv lock --check
+      - name: Run release gates
+        run: |
+          uv sync --frozen --dev
+          uv run ruff check src tests
+          uv run pytest -q
+          uv run python scripts/build_walkthrough.py --check
+      - name: Build distributions
+        run: uv build
+      - name: Verify sdist contents
+        run: uv run python scripts/check_sdist.py dist/*.tar.gz
+      - name: Publish daymark-core
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+          skip-existing: true
