@@ -378,3 +378,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and the main
 ## License
 
 [MIT](LICENSE).
+
+<!-- mcp-name: io.github.lavallee/daymark -->
