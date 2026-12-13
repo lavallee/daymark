@@ -320,6 +320,23 @@ class Client:
                               ["Upgrade the service to inspect scoped conditions and related work."])
         return data
 
+    def bank(self, *, now: Any = None, due: bool = False, scope: str | None = None, project: str | None = None) -> Any:
+        self._require_filter("/v1/bank", "mode", recovery="Upgrade the service to use the bank.")
+        return self._request("GET", "/v1/bank", params=self._params(
+            mode="due" if due else "list", now=now, scope=scope, project=project))
+
+    def bank_pick(self, *, now: Any = None, fit: int | None = None, scope: str | None = None,
+                  project: str | None = None, move: str | None = None, limit: int = 5) -> Any:
+        self._require_filter("/v1/bank", "mode", recovery="Upgrade the service to use the bank.")
+        return self._request("GET", "/v1/bank", params=self._params(
+            mode="pick", now=now, fit=fit, scope=scope, project=project, move=move, limit=limit))
+
+    def matching_grant(self, *, scope: str, grantee: str | None = None, response_kind: str | None = None, now: Any = None) -> Any:
+        """The caller's own standing grant for a scope. An older service has none to match."""
+        if "get" not in self._paths().get("/v1/grants/match", {}):
+            return None
+        return self._request("GET", "/v1/grants/match", params=self._params(scope=scope)).get("grant")
+
     def _optional_profile_read(self, method, path, *, missing_hint=None, **kwargs):
         """Distinguish an old API from a missing profile on a service with this route."""
         if self._service_paths is not None and method.lower() not in self._service_paths.get(path, {}):

@@ -124,6 +124,8 @@ def line(item: dict, now=None, reason=True, *, timezone="UTC", multiline=False) 
             tags.append(pressing)
     if item["status"] not in {"open"}:
         tags.append(item["status"])
+    if item.get("banked") or (item["status"] == "parked" and item.get("bank")):
+        tags.append("banked")
     if asked := open_question(item):
         tags.append(f"question for {asked['to']}")
     if item["deadline"]:
@@ -194,6 +196,8 @@ def search_text(page, *, mcp=False):
         row = f"{item['id']}  {item['title']}  [{item['status']}]"
         if item.get("archived"):
             row += "  [archived]"
+        if item.get("banked"):
+            row += "  [banked]"
         if mcp and item.get("claimed_by"):
             row += f"  claimed by {item['claimed_by']} until {item['claim_until']}"
         elif not mcp and "claim_until" in item:
@@ -212,6 +216,15 @@ def search_text(page, *, mcp=False):
 
 def listing(items, now=None, empty="Nothing here.") -> str:
     return "\n".join(line(item, now) for item in items) if items else empty
+
+
+def bank_text(items, now=None) -> str:
+    """Banked tasks, one per line, with why each is due for another look when it is."""
+    lines = []
+    for item in items:
+        lines.append(line(item, now, reason=False))
+        lines.extend(f"    due: {why}" for why in item.get("due_because") or ())
+    return "\n".join(lines) if lines else "Nothing banked here."
 
 
 def explore_text(view: dict) -> str:
@@ -823,6 +836,21 @@ def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
             out.append(f"principal: {item['messaging_principal']}")
     if item.get("actual_duration_minutes") is not None:
         out.append(f"actual duration: {item['actual_duration_minutes']} min")
+    if item.get("bank"):
+        bk = item["bank"]
+        parts = ["since " + str(bk["since"])[:10]]
+        if bk.get("recheck_after"):
+            parts.append("recheck after " + when(bk["recheck_after"]))
+        if bk.get("about"):
+            parts.append("about " + ", ".join(bk["about"]))
+        if bk.get("checked_at"):
+            parts.append("kept " + str(bk["checked_at"])[:10])
+        out.append("banked: " + ", ".join(parts))
+    if item.get("obviated"):
+        ob = item["obviated"]
+        who = ob.get("by_actor") or "unknown"
+        proposed = f", proposed by {ob['proposed_by']}" if ob.get("proposed_by") else ""
+        out.append(_single_line(f"obviated by {ob['by']} ({who}{proposed}, {str(ob['at'])[:10]}): {ob['evidence']}"))
     if item.get("waiting_detail"):
         wd = item["waiting_detail"]
         parts = [f"nudges {wd.get('nudge_count', 0)}"]
@@ -1293,6 +1321,9 @@ MCP_GUIDE = (
     'Use show for the current holder or status. Guard reviewed edits and '
     'decisions with the review_token returned by show. For done or release from an earlier '
     'claim, pass its reviewed version as expected_version.\n'
+    '• Low-priority work that holds nothing up goes in the bank (daymark_act bank). It is out of every '
+    'working view. With spare time, daymark_view bank mode=pick fit=MINUTES lists candidates; claim one to take it. '
+    'obviate with by and evidence closes work something else made unnecessary (reopen restores it).\n'
 ).rstrip()
 
 GUIDE = """\
@@ -1329,6 +1360,7 @@ Commands (add --json to any for structured output)
               [--after ID] [--parent ID] [--project ID] [--assignee WHO] [--delegate WHO]
               [--waiting-on WHO] [--move person|answer|agent] [--minutes N] [--scope NAME] [--note TEXT]
   daymark actor add "Name" [--type person|agent|service] [--alias A] [--principal P] / actor list
+    actor identify ID [--type T] [--name N] [--alias A] [--principal P]; persons: a person only
   daymark park ID [--note TEXT] / nudge ID [--next D] / day [DATE] [--capacity N] [--task ID]
   daymark propose "Title" [...]     suggest; a person runs accept/dismiss ID [--if-review TOKEN]
   daymark policy --versioned       review local proposal deciders and their version
@@ -1394,6 +1426,10 @@ Projects (as plain or as structured as the work needs)
   daymark project add|set|stages|types|fields|config|presets   shape a project (presets: simple, kanban, milestones, epics, event, product)
   daymark intake "T" --project P [--type feature|bug|perf|pitch|research] [--impact low|medium|high|critical] [--area A] [--source S]   park in triage out of Today
   daymark triage ID --accept [--stage S] [--horizon now|next|later] [--appetite small|medium|big] | --icebox | --dismiss | --duplicate-of OTHER
+  daymark bank ID [--recheck-after D] [--about REF]   park low-priority work out of every view; resume ID un-banks (no timer)
+  daymark bank pick [--fit MIN] [--project P] [--move agent|person]   spare-capacity candidates, read-only; claim ID takes one
+  daymark bank list [--due] / bank keep ID   due = date passed or a linked record changed since banking
+  daymark obviate ID --by REF --evidence TEXT   close work made unnecessary; a person-issued bank.obviate grant acts, else it proposes (a person or grant holder accepts); reopen restores
   daymark roadmap P   product roadmap: triage queue, Now/Next/Later horizons, initiatives and releases
   Add stages, types, fields or milestones only when the person asks for them.
 Dates D: 2030-04-03, 2030-04-03T09:00, today, tomorrow, fri, +3d, +2w, +1m ("fri 09:00").
@@ -1475,6 +1511,8 @@ def prime_text(tasks, where: str | None = None, *, context=None, brief=False, mc
     out.append("  " + ", ".join(f"{v} {labels.get(k, k.replace('_', ' '))}" for k, v in counts.items()))
     if state.get("summary_note"):
         out.append("  " + state["summary_note"])
+    if state.get("banked"):
+        out.append(f"  {state['banked']} banked (out of sight; daymark bank pick when there is spare time)")
     if state["ready"]:
         out.append("Most pressing")
         for item in state["ready"]:

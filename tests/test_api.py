@@ -97,7 +97,7 @@ def test_workspace_is_resolved_only_from_server_mapping(boundary):
     assert engine.calls == [
         (
             ("one", "op-1", "create", {"title": "synthetic"}),
-            {"expected_version": 0, "actor": "actor\nsynthetic-log-principal"},
+            {"expected_version": 0, "actor": "actor\nsynthetic-log-principal", "authenticated": True},
         )
     ]
     assert (
@@ -327,7 +327,8 @@ def test_import_has_write_identity_and_is_workspace_bound(boundary):
     )
     assert response.status_code == 200
     assert engine.calls == [
-        (("one", snapshot), {"operation_id": "import-1", "expected_version": 0})
+        (("one", snapshot), {"operation_id": "import-1", "expected_version": 0,
+                             "actor": "actor\nsynthetic-log-principal"})
     ]
 
 

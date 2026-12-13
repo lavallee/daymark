@@ -139,11 +139,15 @@ def maintenance(tasks, *, stale_days=14) -> dict:
         if members and not any(t["id"] in ready_ids for t in members):
             projects_without_next.append({"id": proj["id"], "title": proj["title"], "open_count": len(members)})
 
+    # ``explore`` names conditions at its top level, one list across every goal.
     exploration = tasks.explore()
-    to_reassess = []
-    for goal_view in exploration.get("goals", []):
-        for cond in goal_view.get("to_reassess", []):
-            to_reassess.append({"goal_id": goal_view["goal"]["id"], **cond})
+    flagged = set(exploration.get("to_reassess", []))
+    to_reassess = [
+        {"goal_id": cond["goal_id"], "id": cond["id"], "title": cond["title"],
+         "finished_since_assessed": cond.get("finished_since_assessed", [])}
+        for cond in exploration.get("conditions", [])
+        if cond["id"] in flagged
+    ]
 
     return {
         "ritual": "maintenance",
