@@ -48,12 +48,20 @@ def test_check_version_sync_script_passes_synced_tree_and_catches_drift(tmp_path
     (tmp_path / "docs").mkdir(parents=True)
     (tmp_path / "skills" / "daymark").mkdir(parents=True)
 
-    llms_content = (
+    root_llms_content = (
         f"- Current tagged release: `v{version}`\n"
         f'uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v{version}"\n'
+        "- [Agent guide](docs/agents.md)\n"
+        "- [Examples](examples/README.md)\n"
     )
-    (tmp_path / "llms.txt").write_text(llms_content, encoding="utf-8")
-    (tmp_path / "docs" / "llms.txt").write_text(llms_content, encoding="utf-8")
+    docs_llms_content = (
+        f"- Current tagged release: `v{version}`\n"
+        f'uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v{version}"\n'
+        "- [Agent guide](agents.md)\n"
+        f"- [Examples](https://github.com/lavallee/daymark/blob/v{version}/examples/README.md)\n"
+    )
+    (tmp_path / "llms.txt").write_text(root_llms_content, encoding="utf-8")
+    (tmp_path / "docs" / "llms.txt").write_text(docs_llms_content, encoding="utf-8")
     (tmp_path / "README.md").write_text(
         f'uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v{version}"\n'
         f"The tagged release is {version}.\n",
@@ -82,7 +90,7 @@ def test_check_version_sync_script_passes_synced_tree_and_catches_drift(tmp_path
     assert mod.check_version_sync(tmp_path) == []
 
     # Introduce drift in docs/llms.txt and README.md and confirm both are caught.
-    (tmp_path / "docs" / "llms.txt").write_text(llms_content + "\nextra\n", encoding="utf-8")
+    (tmp_path / "docs" / "llms.txt").write_text(docs_llms_content + "\nextra\n", encoding="utf-8")
     (tmp_path / "README.md").write_text("The tagged release is 0.11.2.\n", encoding="utf-8")
     errors = mod.check_version_sync(tmp_path)
     assert any("llms.txt does not match docs/llms.txt" in e for e in errors)

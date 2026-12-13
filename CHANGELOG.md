@@ -4,6 +4,11 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-13
+
+- Add dedicated `GET /v1/handoff` HTTP endpoint and single-round-trip `Client.handoff()` parity (preserving `seen_cursor` and `review_token`, with clean fallback on older servers).
+- Default `trust_env=False` for loopback targets (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`) in `daymark.Client`, `tests/test_api.py`, and `scripts/smoke_http.py` so loopback HTTP calls never fail under ambient proxy settings.
+- Add mechanical version-sync verifier (`scripts/check_version_sync.py` + `tests/test_version_sync.py`) and sync `README.md`, `llms.txt`, `docs/llms.txt`, `docs/index.html`, `docs/mcp.md`, `docs/agents.md`, `skills/daymark/SKILL.md`, and `artifact.toml` (adding `intake`/`triage`/`roadmap`, `bank`/`obviate`, `handoff`, and `examples/agent-handoff.sh`).
 - Add read-only project handoff and steering view (`Tasks.handoff`,
   `daymark handoff [PROJECT] [--for WHO] [--since CURSOR] [--scope NAME] [--include-closed] [--json]`,
   MCP `daymark_view` `view="handoff"`, decision A31) and built-in

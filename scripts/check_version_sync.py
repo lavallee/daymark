@@ -32,8 +32,18 @@ CURRENT_VERSION_PATTERNS = (
 )
 
 # Files whose GitHub blob/vX.Y.Z links should always point to the current release tag.
-STRICT_BLOB_TAG_FILES = frozenset({"README.md", "docs/index.html"})
+STRICT_BLOB_TAG_FILES = frozenset({"README.md", "docs/index.html", "docs/llms.txt"})
 BLOB_TAG_PATTERN = re.compile(r"github\.com/lavallee/daymark/blob/v(\d+\.\d+\.\d+)/")
+
+
+def _expected_docs_llms(root_text: str, version: str) -> str:
+    """Transform root llms.txt links into standalone docs/llms.txt links."""
+    transformed = root_text.replace("](docs/", "](")
+    transformed = transformed.replace(
+        "](examples/README.md)",
+        f"](https://github.com/lavallee/daymark/blob/v{version}/examples/README.md)",
+    )
+    return transformed
 
 
 def _load_package_version(root: Path) -> str:
@@ -62,8 +72,15 @@ def check_version_sync(root: Path = REPO_ROOT) -> list[str]:
     docs_llms = root / "docs" / "llms.txt"
     if not root_llms.exists() or not docs_llms.exists():
         errors.append("Missing llms.txt or docs/llms.txt")
-    elif root_llms.read_bytes() != docs_llms.read_bytes():
-        errors.append("llms.txt does not match docs/llms.txt byte-for-byte")
+    else:
+        expected_docs_text = _expected_docs_llms(
+            root_llms.read_text(encoding="utf-8"), expected
+        )
+        actual_docs_text = docs_llms.read_text(encoding="utf-8")
+        if actual_docs_text != expected_docs_text:
+            errors.append(
+                "llms.txt does not match docs/llms.txt (after standalone docs/ link normalization)"
+            )
 
     for rel in DOC_FILES:
         path = root / rel

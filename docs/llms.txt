@@ -4,12 +4,12 @@
 
 - Docs: https://lavallee.github.io/daymark/
 - Repo: https://github.com/lavallee/daymark
-- Current tagged release: `v0.12.0` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
+- Current tagged release: `v0.13.0` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
 
 ## Install
 
 ```sh
-uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.12.0"
+uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.13.0"
 # Once published to PyPI:
 # uvx --from daymark-core daymark --version
 # uv tool install daymark-core
@@ -98,11 +98,11 @@ Low-level engine: `store.execute(workspace, op_id, verb, payload, expected_versi
 
 ## Documentation
 
-- [Agent guide](docs/agents.md) — first use, dates, reading, writing, errors, and safe retries
-- [MCP clients](docs/mcp.md) — read-only first connection, scoped pickup, structured results, and recovery
-- [Handoff and steering](docs/handoff-steering.md) — `handoff` view, `handoff-first` strategy, `seen` vs `answered`, and guarded pickups
-- [Working with a person's preferences](docs/working-preferences.md) — standing workspace choices and expiring adjustments
-- [Work and life](docs/work-and-life.md) — how Daymark works beside Beads, Things, and Todoist
-- [Operations](docs/operations.md) — authenticated HTTP service, recording reminders, transfers, and backups
-- [Architecture](docs/architecture.md) and [strategy extensions](docs/strategy-plugins.md) — kernel contract and pluggable strategies
-- [Examples](examples/README.md) — standalone CLI, 2-agent + human unlock handoff, embedded Python, and project board scripts
+- [Agent guide](agents.md) — first use, dates, reading, writing, errors, and safe retries
+- [MCP clients](mcp.md) — read-only first connection, scoped pickup, structured results, and recovery
+- [Handoff and steering](handoff-steering.md) — `handoff` view, `handoff-first` strategy, `seen` vs `answered`, and guarded pickups
+- [Working with a person's preferences](working-preferences.md) — standing workspace choices and expiring adjustments
+- [Work and life](work-and-life.md) — how Daymark works beside Beads, Things, and Todoist
+- [Operations](operations.md) — authenticated HTTP service, recording reminders, transfers, and backups
+- [Architecture](architecture.md) and [strategy extensions](strategy-plugins.md) — kernel contract and pluggable strategies
+- [Examples](https://github.com/lavallee/daymark/blob/v0.13.0/examples/README.md) — standalone CLI, 2-agent + human unlock handoff, embedded Python, and project board scripts
