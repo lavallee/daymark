@@ -4,12 +4,12 @@
 
 - Docs: https://lavallee.github.io/daymark/
 - Repo: https://github.com/lavallee/daymark
-- Current tagged release: `v0.11.2` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
+- Current tagged release: `v0.12.0` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
 
 ## Install
 
 ```sh
-uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.11.2"
+uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.12.0"
 # Once published to PyPI:
 # uvx --from daymark-core daymark --version
 # uv tool install daymark-core
@@ -29,7 +29,7 @@ daymark ready --move agent
 daymark done draft --note "Draft is in the event folder."
 ```
 
-Runnable offline scripts: `examples/cli-quickstart.sh`, `examples/python-embedded.py`, `examples/project-board.sh`.
+Runnable offline scripts: `examples/cli-quickstart.sh`, `examples/agent-handoff.sh`, `examples/python-embedded.py`, `examples/project-board.sh`.
 
 ## Core CLI Commands
 
@@ -41,11 +41,17 @@ Every read/write command supports `--json`, `--db PATH`, `--workspace NAME`, and
 - `daymark show ID` — full task detail, blockers, notes, and history.
 - `daymark add "Title" [--id ID] [--due D] [--plan D] [--start D] [--every R] [--after ID] [--move M] [--scope S] [--project P]` — create a task.
 - `daymark propose "Title"` — suggest work awaiting person acceptance (`accept` / `dismiss`).
-- `daymark claim ID` / `daymark release ID` — lease a task so parallel agents do not collide.
+- `daymark claim ID [--if-version N]` / `daymark release ID [--note TEXT] [--if-version N]` — lease or hand back a task so parallel agents do not collide; `--if-version` guards against concurrent steering changes.
 - `daymark done ID [--note TEXT]` / `daymark skip ID` — complete a task or skip one recurring round.
 - `daymark wait ID --on WHO` / `daymark defer ID D` — park on someone or hide until a date.
-- `daymark note ID "text"` / `daymark remember "fact"` — append task notes or durable workspace facts.
+- `daymark note ID "text" [--if-version N]` / `daymark remember "fact"` — append guarded task notes or durable workspace facts.
 - `daymark plan PROJECT [--by stage|milestone]` / `daymark move ID --stage S [--after X]` — project board view & ordering.
+- `daymark intake "Title" --project P [--type feature|bug|perf|pitch|research] [--impact ...] [--area A] [--source S]` — capture product items into parked `triage` without cluttering `ready`.
+- `daymark triage ID --accept|--stage S|--icebox|--dismiss|--duplicate-of OTHER [--horizon now|next|later] [--appetite small|medium|big]` — disposition triaged items into the roadmap or drop/duplicate.
+- `daymark roadmap PROJECT` — product roadmap view (triage queue, Now/Next/Later/Icebox/Shipped horizons, initiatives, releases, health).
+- `daymark bank ID [--recheck-after D] [--about REF]` / `daymark bank pick [--fit MINUTES]` / `daymark bank list [--due]` / `daymark bank keep ID` — park low-priority work out of working views and pick candidates when spare time fits.
+- `daymark obviate ID --by REF --evidence TEXT` — close work made unnecessary with cited evidence (closes directly with a person-issued `bank.obviate` grant; otherwise files a proposal).
+- `daymark handoff [PROJECT] [--for WHO] [--since CURSOR]` / `daymark advise --set handoff-first` — read-only steering view putting changed instructions and unanswered questions ahead of routine work, distinguishing `seen` from `answered`/`picked_up`, with `write_guards`.
 - `daymark onboard [--write AGENTS.md] [--mcp-config claude|codex] [--skill]` — emit agent instructions, MCP config, or bundled skill.
 - `daymark where --json` — inspect database selection without opening SQLite.
 
@@ -54,10 +60,10 @@ Every read/write command supports `--json`, `--db PATH`, `--workspace NAME`, and
 `daymark mcp` serves 6 stdio tools with zero extra dependencies (`--read-only` exposes only `daymark_prime` and `daymark_view`):
 
 - `daymark_prime` — check database, workspace, actor, and current work (`{"brief": true}` for compact check).
-- `daymark_view` — read views (`ready`, `agenda`, `show`, `find`, `activity`, `explore`, `advise`, `profiles`, `projects`); pass `"json": true` for `structuredContent`.
+- `daymark_view` — read views (`ready`, `agenda`, `show`, `find`, `activity`, `explore`, `advise`, `profiles`, `projects`, `roadmap`, `bank`, `handoff`); pass `"json": true` for `structuredContent`.
 - `daymark_add` — capture a task or proposal (`"proposed": true`); always supply a stable `"op"`.
 - `daymark_edit` — update fields with `"expected_version"` and `"op"`.
-- `daymark_act` — `claim`, `take`, `release`, `done`, `skip`, `wait`, `resume`, `accept`, `dismiss`, `remind`, `undo`, `unarchive`, `use_profile`, `restore_profile`.
+- `daymark_act` — `claim`, `take`, `release`, `note`, `done`, `skip`, `wait`, `resume`, `accept`, `dismiss`, `remind`, `undo`, `unarchive`, `intake`, `triage`, `bank`, `bank_keep`, `obviate`, `use_profile`, `restore_profile` (supports `"expected_version"` on `note`, `claim`, `release`, `done`, `wait`, `resume`).
 - `daymark_remember` — store a durable workspace fact.
 
 Generate editor MCP config:
@@ -87,15 +93,16 @@ Low-level engine: `store.execute(workspace, op_id, verb, payload, expected_versi
 1. **Strict date grammar:** Accepted forms are `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM`, `tomorrow`, `fri`, `+3d`, `fri 09:00`. Daymark never guesses free-form dates; invalid dates fail with code `invalid`.
 2. **Deadlines vs plans:** `--due` is a hard cutoff (can become overdue); `--plan` is an intention that leaves the task actionable today. Moving a plan never moves a deadline.
 3. **Workspace isolation:** Workspaces are hard boundaries even inside one SQLite file; verify with `daymark where --json` or `daymark_prime` before writing.
-4. **Idempotent writes (`op` & `expected_version`):** Always pass a distinct `op` per new intent and reuse the exact same `op` on retry; pass `expected_version` (and `review_token` where available) on updates to prevent lost updates (`conflict`).
+4. **Idempotent writes (`op` & `expected_version`):** Always pass a distinct `op` per new intent and reuse the exact same `op` on retry; pass `expected_version` (and `review_token` where available) on updates, notes, and claims to prevent lost updates (`conflict`).
 5. **Read-only MCP requires an existing DB:** `daymark mcp --read-only` refuses missing databases; run `daymark init --here` first.
 
 ## Documentation
 
 - [Agent guide](docs/agents.md) — first use, dates, reading, writing, errors, and safe retries
 - [MCP clients](docs/mcp.md) — read-only first connection, scoped pickup, structured results, and recovery
+- [Handoff and steering](docs/handoff-steering.md) — `handoff` view, `handoff-first` strategy, `seen` vs `answered`, and guarded pickups
 - [Working with a person's preferences](docs/working-preferences.md) — standing workspace choices and expiring adjustments
 - [Work and life](docs/work-and-life.md) — how Daymark works beside Beads, Things, and Todoist
 - [Operations](docs/operations.md) — authenticated HTTP service, recording reminders, transfers, and backups
 - [Architecture](docs/architecture.md) and [strategy extensions](docs/strategy-plugins.md) — kernel contract and pluggable strategies
-- [Examples](examples/README.md) — standalone CLI, embedded Python, and project board scripts
+- [Examples](examples/README.md) — standalone CLI, 2-agent + human unlock handoff, embedded Python, and project board scripts
