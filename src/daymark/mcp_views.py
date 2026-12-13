@@ -203,6 +203,20 @@ def read_view(tasks, args, *, read_only=False):
         data = tasks.roadmap(args["id"])
         return StructuredView(data) if structured else render.roadmap_text(data)
 
+    if view == "handoff":
+        project_id = args.get("project")
+        if args.get("id") is not None:
+            if project_id is not None and project_id != args["id"]:
+                raise DomainError("invalid", "Pass either project or id for handoff, not two different IDs")
+            project_id = args["id"]
+        data = tasks.handoff(
+            project_id,
+            for_actor=args.get("by"),
+            since=args.get("after"),
+            scope=args.get("scope"),
+        )
+        return StructuredView(data) if structured else render.handoff_text(data, mcp=True)
+
     if view == "bank":
         mode = args.get("mode", "list")
         if mode == "pick":

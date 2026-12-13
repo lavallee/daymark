@@ -1278,6 +1278,133 @@ def roadmap_text(data: dict) -> str:
     return "\n".join(lines)
 
 
+def handoff_text(data: dict, *, mcp: bool = False) -> str:
+    """Lean handoff/steering summary: changed instructions before routine work, and what is unanswered."""
+    proj = data.get("project")
+    header = (
+        f"Handoff · {proj['title']} ({proj['id']})"
+        if proj
+        else f"Handoff · workspace {data['workspace']}"
+    )
+    if data.get("scope") is not None:
+        header += f"  [scope:{data['scope'] or '(unscoped)'}]"
+    seen_part = f"seen {data['seen_cursor']}" if data.get("seen_cursor") is not None else "seen local-only"
+    counts = data["counts"]
+    lines = [
+        _single_line(header),
+        f"viewer: {data['viewer']}  cursor: {data['cursor']}  {seen_part}",
+        (
+            f"action required: {counts['action_required']}  "
+            f"changed after ack: {counts['changed_after_ack']}  "
+            f"unanswered questions: {counts['unanswered_questions']}  "
+            f"unanswered instructions: {counts['unanswered_instructions']}  "
+            f"in progress: {counts['in_progress']}  "
+            f"routine: {counts['routine']}"
+            + (f"  banked: {counts['banked']}" if counts.get("banked") else "")
+        ),
+    ]
+    by_id = {item["id"]: item for item in data["items"]}
+
+    def item_tags(item: dict) -> str:
+        pickup = item["pickup"]
+        tags = [item["status"], f"v{item['version']}", pickup["ack_state"]]
+        if pickup.get("seen") is True and not pickup["answered"]:
+            tags.append("seen!=answered")
+        if item.get("accountable"):
+            tags.append("accountable:" + item["accountable"])
+        if item.get("delegate"):
+            tags.append("delegate:" + item["delegate"])
+        if claim := pickup.get("active_claim"):
+            tags.append("claimed by " + claim["owner"])
+        if item.get("attention_reasons"):
+            tags.append(",".join(item["attention_reasons"]))
+        return "; ".join(tags)
+
+    def item_line(item: dict) -> str:
+        prio = f"P{item['priority']}  " if item.get("priority") else ""
+        return _single_line(f"  {item['id']}  {prio}{item['title']}  [{item_tags(item)}]")
+
+    def detail_lines(item: dict, *, show_hints: bool) -> list[str]:
+        out = []
+        note = item.get("latest_guidance_note")
+        if note:
+            seq = f" seq {note['seq']}" if note.get("seq") is not None else ""
+            out.append(_single_line(f"    guidance ({note.get('author') or 'unknown'}{seq}): {note['text']}"))
+        q = item.get("question") or {}
+        if q.get("status") == "open":
+            seen_lbl = "yes" if q.get("seen_by_recipient") is True else "no" if q.get("seen_by_recipient") is False else "unknown"
+            out.append(_single_line(f"    question for {q['to']} (from {q.get('by')}; seen={seen_lbl}, answered=no): {q['text']}"))
+            if show_hints and q.get("key"):
+                hint = (
+                    f'daymark_act {{"action":"answer","id":"{item["id"]}","question_key":"{q["key"]}"}}'
+                    if mcp
+                    else f"daymark answer {item['id']} --if-question {q['key']}"
+                )
+                out.append(f"    answer: {hint}")
+        elif q.get("status") == "answered_unacted":
+            ans = q.get("answer") or {}
+            out.append(_single_line(f"    answered by {ans.get('by')}: {ans.get('text')}"))
+        rev = item["pickup"].get("latest_receiver_event")
+        if rev:
+            out.append(_single_line(f"    last receiver {rev['action']} by {rev['actor']} (seq {rev['seq']})"))
+        if show_hints and q.get("status") != "open":
+            v = item["write_guards"]["expected_version"]
+            hint = (
+                f'daymark_act {{"action":"note","id":"{item["id"]}","text":"...","expected_version":{v}}}'
+                if mcp
+                else f'daymark note {item["id"]} "..." --if-version {v}'
+            )
+            out.append(f"    ack/progress: {hint}")
+        return out
+
+    shown_in_action = set(data["action_required"])
+    if data["action_required"]:
+        lines.append(f"Action required ({len(data['action_required'])}):")
+        for tid in data["action_required"]:
+            item = by_id[tid]
+            lines.append(item_line(item))
+            lines.extend(detail_lines(item, show_hints=True))
+
+    unanswered = data["unanswered"]
+    extra_q = [tid for tid in unanswered["questions"] if tid not in shown_in_action]
+    extra_i = [tid for tid in unanswered["instructions"] if tid not in shown_in_action and tid not in extra_q]
+    extra_p = [tid for tid in unanswered["proposals"] if tid not in shown_in_action and tid not in extra_q and tid not in extra_i]
+    if extra_q or extra_i or extra_p:
+        lines.append("Unanswered:")
+        for tid in [*extra_q, *extra_i, *extra_p]:
+            item = by_id[tid]
+            lines.append(item_line(item))
+            lines.extend(detail_lines(item, show_hints=False))
+
+    if data["in_progress"]:
+        lines.append(f"In progress ({len(data['in_progress'])}):")
+        for tid in data["in_progress"]:
+            item = by_id[tid]
+            lines.append(item_line(item))
+            rev = item["pickup"].get("latest_receiver_event")
+            if rev:
+                lines.append(_single_line(f"    pickup: {rev['action']} by {rev['actor']} (seq {rev['seq']})"))
+
+    if data["routine"]:
+        lines.append(f"Routine ({len(data['routine'])}):")
+        for tid in data["routine"]:
+            item = by_id[tid]
+            prio = f"P{item['priority']}  " if item.get("priority") else ""
+            lines.append(_single_line(f"  {item['id']}  {prio}{item['title']}  [{item['status']}; v{item['version']}]"))
+
+    if not data["items"]:
+        lines.append("No tasks in this handoff view.")
+    if data.get("history_truncated"):
+        lines.append("Note: event scan reached its cap; check older records with show ID.")
+    if mcp:
+        target = f',"project":"{proj["id"]}"' if proj else ""
+        lines.append(f'Next check: daymark_view {{"view":"handoff"{target},"after":{data["cursor"]}}}')
+    else:
+        target = f" {proj['id']}" if proj else ""
+        lines.append(f"Next check: daymark handoff{target} --since {data['cursor']}")
+    return "\n".join(lines)
+
+
 def presets_text(presets: dict) -> str:
     out = []
     for name, preset in presets.items():
@@ -1321,6 +1448,9 @@ MCP_GUIDE = (
     'Use show for the current holder or status. Guard reviewed edits and '
     'decisions with the review_token returned by show. For done or release from an earlier '
     'claim, pass its reviewed version as expected_version.\n'
+    '• Use daymark_view with view=handoff (project/by/after/scope) or advise with set=["handoff-first"] to surface '
+    'changed steering instructions ahead of routine work and inspect unanswered questions/instructions. '
+    'Marking seen moves the digest cursor only; pick up or reply with guarded claim/note/answer/edit.\n'
     '• Low-priority work that holds nothing up goes in the bank (daymark_act bank). It is out of every '
     'working view. With spare time, daymark_view bank mode=pick fit=MINUTES lists candidates; claim one to take it. '
     'obviate with by and evidence closes work something else made unnecessary (reopen restores it).\n'
@@ -1379,8 +1509,9 @@ Commands (add --json to any for structured output)
       advise runs service built-ins for the authenticated workspace. Save preferences locally.
       MCP use_profile receipts include restore_call for a version-checked reversal.
   daymark --as WORKER take [--project ID] [--scope NAME] [--context ID]   claim a delegated ready task
-  daymark claim ID / release ID [--note TEXT] [--if-version N]   take work or hand it back
-  daymark note ID "text"            progress or context for the next session
+  daymark claim ID [--if-version N] / release ID [--note TEXT] [--if-version N]   take work or hand it back
+  daymark note ID "text" [--if-version N]   progress or context for the next session
+  daymark handoff [PROJECT] [--for WHO] [--since CURSOR] [--scope NAME]   steering/handoff read: changed instructions before routine work, unanswered items, seen vs answered (strategy: handoff-first)
   daymark ask ID "question" --to WHO [--kind decide|approve|do|credential|review|set|session|fyi] [--grant-scope S]
   daymark grant add --scope S [--for WHO] / grant list / grant revoke ID
   daymark prepare ANCHOR_ID --step "Title:Nd"   backward-dated preparation proposals

@@ -2,6 +2,22 @@
 
 Changes are recorded here using semantic versions. Until 1.0, review release notes carefully before upgrading an embedded application or stored database.
 
+## [Unreleased]
+
+- Add read-only project handoff and steering view (`Tasks.handoff`,
+  `daymark handoff [PROJECT] [--for WHO] [--since CURSOR] [--scope NAME] [--include-closed] [--json]`,
+  MCP `daymark_view` `view="handoff"`, decision A31) and built-in
+  `handoff-first` rank strategy (`advise --set handoff-first`). Reads existing
+  priority, attributed guidance notes, accountable assignee/project lead,
+  delegate, questions, task state, event history (`seq`/`operation_id`), and
+  local seen marks with no schema changes; distinguishes `seen` from
+  `answered`/`picked_up` and re-flags steering changes made after prior
+  acknowledgement (`changed_after_ack`).
+- Add optional optimistic version guards (`expected_version` / `--if-version`)
+  to existing `note` and `claim` verbs across Python, CLI, and MCP so agents
+  can acknowledge or pick up steering instructions with conflict detection and
+  idempotent `--op` replay.
+
 ## [0.12.0] - 2026-12-09
 
 - Add the bank: `daymark bank ID [--recheck-after D] [--about REF]`,

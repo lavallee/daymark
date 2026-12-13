@@ -469,3 +469,105 @@ register(
         params={"limit": Param(10, "How many projects to name in one review", 1, 100)},
     )
 )
+
+
+def _handoff_first(view: Snapshot, advice: Advice, params: dict) -> None:
+    """Lead with tasks that have changed steering instructions or open handoffs before routine work."""
+    handoff_view = view.handoff or {}
+    items = handoff_view.get("items") or []
+    if not items:
+        return
+    allowed = {item["id"] for item in view.ready} if view.context is not None else None
+    by_id = {item["id"]: item for item in items}
+    order = {task_id: idx for idx, task_id in enumerate(handoff_view.get("action_required") or [])}
+    limit = params["limit"]
+
+    steered = sorted(
+        (pick for pick in advice.picks if pick["id"] in order),
+        key=lambda pick: order[pick["id"]],
+    )
+    rest = [pick for pick in advice.picks if pick["id"] not in order]
+    if steered:
+        advice.picks = steered[:limit] + rest + steered[limit:]
+
+    def visible(ids):
+        return [task_id for task_id in ids if allowed is None or task_id in allowed]
+
+    changed_after_ack = visible(
+        [
+            item["id"]
+            for item in items
+            if item["id"] in order and (item.get("pickup") or {}).get("changed_after_ack")
+        ]
+    )
+    if changed_after_ack:
+        count = len(changed_after_ack)
+        noun = "task has" if count == 1 else "tasks have"
+        advice.notes.append(
+            Note(
+                "handoff-first",
+                f"{count} {noun} changed instructions after prior acknowledgement. Review before continuing.",
+                changed_after_ack[:limit],
+            )
+        )
+
+    pending_instructions = visible(
+        [
+            task_id
+            for task_id in (handoff_view.get("action_required") or [])
+            if task_id in by_id
+            and "question_to_answer" not in (by_id[task_id].get("attention_reasons") or [])
+        ]
+    )
+    if pending_instructions:
+        seen_only = sum(
+            1
+            for task_id in pending_instructions
+            if (by_id[task_id].get("pickup") or {}).get("seen") is True
+        )
+        count = len(pending_instructions)
+        noun = "task has" if count == 1 else "tasks have"
+        extra = f" ({seen_only} marked seen without pickup)" if seen_only else ""
+        advice.notes.append(
+            Note(
+                "handoff-first",
+                f"{count} {noun} changed instructions waiting for pickup before routine work{extra}.",
+                pending_instructions[:limit],
+            )
+        )
+
+    open_questions = visible((handoff_view.get("unanswered") or {}).get("questions") or [])
+    if open_questions:
+        seen_unanswered = sum(
+            1
+            for task_id in open_questions
+            if task_id in by_id and (by_id[task_id].get("question") or {}).get("seen_by_recipient") is True
+        )
+        count = len(open_questions)
+        noun = "open question remains" if count == 1 else "open questions remain"
+        extra = f" ({seen_unanswered} seen without an answer)" if seen_unanswered else ""
+        advice.notes.append(
+            Note(
+                "handoff-first",
+                f"{count} {noun} unanswered{extra}.",
+                open_questions[:limit],
+            )
+        )
+
+
+register(
+    Strategy(
+        name="handoff-first",
+        reads=("handoff",),
+        kind="rank",
+        summary="Lead with tasks that have changed steering instructions or unpicked-up handoffs before routine work.",
+        evidence="practitioner",
+        evidence_note=(
+            "Reviewing changed instructions and unanswered questions before routine work is a "
+            "practitioner handoff convention. Daymark's event ordering, seen-versus-answered check, "
+            "and promotion limit are design choices."
+        ),
+        apply=_handoff_first,
+        params={"limit": Param(5, "Changed or steered tasks to put ahead of routine work", 1, 50)},
+    )
+)

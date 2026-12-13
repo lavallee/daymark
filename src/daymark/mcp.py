@@ -63,7 +63,7 @@ TOOLS = [
         "name": "daymark_view",
         "annotations": {"readOnlyHint": True},
         "description": 'json=data. scope ""=unscoped. show id/source/forecast. ready project/explain. agenda local_day. '
-        "find source+scope. bank mode,fit,move. advise set/drop. profiles strategy. watch id/after/by. inbox/digest by=actor.",
+        "find source+scope. bank mode,fit,move. advise set/drop. profiles strategy. watch id/after/by. inbox/digest by=actor. handoff project/by/after.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -84,6 +84,7 @@ TOOLS = [
                         "projects",
                         "plan",
                         "roadmap",
+                        "handoff",
                         "bank",
                         "goals",
                         "goal",
@@ -261,6 +262,7 @@ _VIEW_ARGS = {
     "find": {"source", "text", "limit", "after", "kind", "status", "scope", "claimed", "archived"},
     "plan": {"id", "by"},
     "roadmap": {"id"},
+    "handoff": {"id", "project", "by", "after", "scope"},
     "bank": {"mode", "fit", "scope", "project", "move", "limit"},
     "projects": {"scope"},
     "goal": {"id"},
@@ -274,7 +276,7 @@ _ACT_ARGS = {
     "use_profile": {"id", "set", "drop", "expected_version"},
     "restore_profile": {"expected_version"},
     "take": {"scope", "context", "project", "minutes"},
-    "note": {"text"},
+    "note": {"text", "expected_version"},
     "done": {"text", "expected_version"},
     "release": {"text", "expected_version"},
     "wait": {"on", "until", "expected_version", "review_token"},
@@ -288,7 +290,7 @@ _ACT_ARGS = {
     "block": {"on"},
     "unblock": {"on"},
     "assess": {"state", "text"},
-    "claim": {"minutes"},
+    "claim": {"minutes", "expected_version"},
     "move": {"stage", "place"},
     "park": {"text", "expected_version", "review_token"},
     "intake": {"text", "project", "disposition", "recheck_after"},
@@ -334,7 +336,7 @@ def _validate_arguments(name, args):
         verb = args["view"]
         required = ("id",) if verb in {"plan", "roadmap", "goal"} else ()
         allowed = _VIEW_ARGS.get(verb, set()) | {"view", "json"}
-        if verb in {"activity", "watch", "inbox"} and "after" in args:
+        if verb in {"activity", "watch", "inbox", "handoff"} and "after" in args:
             cursor_number(args["after"])
         if verb == "find" and "after" in args:
             _validate_value("after", args["after"], {"type": "string"})
@@ -348,7 +350,7 @@ def _validate_arguments(name, args):
             "intake": ("text", "project"), "obviate": ("by", "evidence"),
         }.get(verb, ())
         allowed = _ACT_ARGS.get(verb, set()) | {"action", "op"}
-        if verb in {"accept", "dismiss", "forget", "undo", "wait", "resume", "restore_profile"} and "expected_version" in args:
+        if verb in {"accept", "dismiss", "forget", "undo", "wait", "resume", "restore_profile", "note", "claim"} and "expected_version" in args:
             _validate_value(
                 "expected_version", args["expected_version"], {"type": "integer", "minimum": 1}
             )
@@ -450,7 +452,7 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
                 recheck_after=args.get("recheck_after"), op=op,
             )
         if action == "note":
-            item = tasks.note(id, args["text"], op=op)
+            item = tasks.note(id, args["text"], op=op, expected_version=args.get("expected_version"))
         elif action in {"accept", "dismiss", "forget", "undo", "unarchive", "resume"}:
             item = getattr(tasks, action)(
                 id,
@@ -479,7 +481,7 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
         elif action == "assess":
             item = tasks.assess(id, args["state"], evidence=args.get("text"), op=op)
         elif action == "claim":
-            item = tasks.claim(id, minutes=args.get("minutes", 60), op=op)
+            item = tasks.claim(id, minutes=args.get("minutes", 60), op=op, expected_version=args.get("expected_version"))
         elif action == "move":
             item = tasks.move(id, stage=args.get("stage"), op=op, **_place(args.get("place")))
         elif action == "park":

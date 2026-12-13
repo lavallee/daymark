@@ -206,8 +206,8 @@ daymark propose "Check the smoke alarms" --plan +2w --source mail:message:42
 | Command | Effect |
 | --- | --- |
 | `focus ID [--rank N]` / `unfocus ID` | Put a task on, or take it off, the person's own short list. Focus is their ordering, set at their request. It is not a date or a priority, and finishing a task clears it. |
-| `claim ID [--minutes N]` / `release ID [--note TEXT]` | Take or give back a task. A claim lapses on its own (default 60 minutes), so a crashed session cannot hold work forever. |
-| `note ID "text"` | Append a progress note with your actor name and the time. Notes cannot be rewritten. |
+| `claim ID [--minutes N] [--if-version N]` / `release ID [--note TEXT] [--if-version N]` | Take or give back a task. Pass `--if-version` to refuse if steering or state changed since your read. A claim lapses on its own (default 60 minutes). |
+| `note ID "text" [--if-version N]` | Append a progress note with your actor name and the time. Notes cannot be rewritten. Pass `--if-version` to guard against concurrent steering changes. |
 | `done ID [--note T] [--actual-minutes N]` | Complete, optionally recording actual duration beside the estimate. A repeating task creates its next round when the rule supplies one. Its event in `activity` gives the actual ID, including when a usual round name was already in use. |
 | `park ID [--note T]` / `nudge ID [--next D] [--note T]` | Shelve an open or waiting task (`status=parked`; restore with `resume`), or record a follow-up nudge (`nudge_count`, `next_nudge`) on a waiting task. |
 | `day [DATE] [--capacity MIN] [--task ID ...]` | Show or update a day record (`day-YYYY-MM-DD`) holding daily capacity, planned tasks, computed planned/actual minutes, and daily notes. |
@@ -296,6 +296,7 @@ config P`) and work inside it.
 | `daymark plan P --tree` / `daymark tree ID [--depth N]` | The hierarchy: epics and what is under them. |
 | `daymark goals` / `daymark goal show G` | Goals with progress across their projects and tasks, and what is at risk. |
 | `daymark changes P --after N` | Whether anything in the project changed after an event cursor (`plan --json` gives it). |
+| `daymark handoff [P] [--for WHO] [--since CURSOR]` | Project or workspace steering read: changed instructions before routine work, unanswered questions/instructions, seen vs answered, versions/op IDs, and receiver pickup evidence (`handoff-first` strategy). [Handoff and steering](handoff-steering.md) |
 
 ### Working in a project
 

@@ -55,7 +55,7 @@ SIMPLE = {
     "ask", "answer", "watch", "followup", "inbox", "digest", "seen",
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
     "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "ritual", "overlay", "sync", "plan", "move", "changes", "goal", "goals",
-    "intake", "triage", "roadmap", "bank", "obviate",
+    "intake", "triage", "roadmap", "handoff", "bank", "obviate",
     "tree", "advise", "profile", "strategies", "condition", "assess", "explore",
 }  # fmt: skip
 
@@ -318,6 +318,7 @@ def _simple_commands(sub) -> None:
     claim = add("claim", "Take a task so others leave it alone", writes=True)
     claim.add_argument("id")
     claim.add_argument("--minutes", type=int, default=60, help="Claim length (default 60)")
+    claim.add_argument("--if-version", type=int, metavar="N", help="Refuse if the task changed since this version")
     take = add("take", "Claim one ready task explicitly delegated to an agent", writes=True)
     take.add_argument("--minutes", type=int, default=60, help="Claim length (default 60)")
     take.add_argument("--context", metavar="ID", help="Only take tasks tagged with this context")
@@ -326,6 +327,7 @@ def _simple_commands(sub) -> None:
     note = add("note", "Append a progress note", writes=True)
     note.add_argument("id")
     note.add_argument("text")
+    note.add_argument("--if-version", type=int, metavar="N", help="Refuse if the task changed since this version")
     ask = add("ask", "Hand a question about a task to a person or another actor", writes=True)
     ask.add_argument("id")
     ask.add_argument("question")
@@ -641,6 +643,12 @@ def _simple_commands(sub) -> None:
     obviate.add_argument("--evidence", required=True, metavar="TEXT", help="How REF makes it unnecessary")
     roadmap = add("roadmap", "Product roadmap view: triage queue, Now/Next/Later horizons, initiatives and releases")
     roadmap.add_argument("project")
+    handoff = add("handoff", "Project or workspace handoff/steering view: changed instructions before routine work and unanswered items")
+    handoff.add_argument("project", nargs="?", help="Project ID (omit for whole workspace)")
+    handoff.add_argument("--for", dest="for_", metavar="WHO", help="Actor perspective (default: --as)")
+    handoff.add_argument("--since", type=_activity_cursor, metavar="CURSOR", help="Flag items changed after this event cursor")
+    handoff.add_argument("--include-closed", action="store_true", help="Include completed and cancelled tasks")
+    _scope_filter(handoff, "Only tasks in this scope")
     condition = add("condition", "Record what must be true for a goal to be reached", writes=True)
     condition.add_argument("statement")
     condition.add_argument("--goal", required=True, metavar="ID")
@@ -1092,9 +1100,9 @@ def _simple(args, engine) -> int:
         else:
             entity(selected)
     elif name == "claim":
-        entity(tasks.claim(args.id, minutes=args.minutes, op=op))
+        entity(tasks.claim(args.id, minutes=args.minutes, op=op, expected_version=args.if_version))
     elif name == "note":
-        entity(tasks.note(args.id, args.text, op=op))
+        entity(tasks.note(args.id, args.text, op=op, expected_version=args.if_version))
     elif name == "ask":
         entity(tasks.ask(args.id, args.question, to=args.to, options=args.option,
                          recommend=args.recommend, kind=args.response_kind, intent=args.intent,
@@ -1275,6 +1283,15 @@ def _simple(args, engine) -> int:
     elif name == "roadmap":
         data = tasks.roadmap(args.project)
         out(data, render.roadmap_text(data))
+    elif name == "handoff":
+        data = tasks.handoff(
+            args.project,
+            for_actor=args.for_,
+            since=args.since,
+            scope=scope,
+            include_closed=args.include_closed,
+        )
+        out(data, render.handoff_text(data))
     elif name == "actor":
         if args.action == "add":
             entity(tasks.actor_add(
@@ -1538,7 +1555,9 @@ def main(argv: list[str] | None = None) -> int:
                     ["Run `daymark init` (per-user) or `daymark init --here` (this folder)."],
                 )
             args.db = found or "daymark.sqlite3"
-        if args.command == "show" and args.forecast is not None:
+        if (args.command == "show" and args.forecast is not None) or (
+            args.command == "handoff" and (args.url or args.db != ":memory:")
+        ):
             args.read_only = True
         if args.command in {"backup", "restore"}:
             if args.url:

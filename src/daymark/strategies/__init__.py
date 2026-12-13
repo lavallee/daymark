@@ -66,6 +66,7 @@ class Snapshot:
     exploration: dict = field(default_factory=dict)
     context: str | None = None
     projects: tuple[dict, ...] = ()
+    handoff: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -163,7 +164,7 @@ class Strategy:
     def __post_init__(self):
         if self.kind not in KINDS or self.evidence not in EVIDENCE:
             raise ValueError("unknown strategy kind or evidence level")
-        if set(self.reads) - {*SNAPSHOT_READS, "projects"}:
+        if set(self.reads) - {*SNAPSHOT_READS, "projects", "handoff"}:
             raise ValueError("unknown strategy snapshot field")
 
 
@@ -471,6 +472,7 @@ def snapshot(
     opened = tasks.find(status="open", limit=None, **task_filters) if "open" in reads else []
     agenda = tasks.agenda(days=0, **filters) if "waiting" in reads or "proposed" in reads else {}
     exploration = tasks.explore(scope=scope) if "exploration" in reads else {}
+    handoff_view = tasks.handoff(scope=scope) if "handoff" in reads else {}
     if exploration and context is not None:
         # A task can move a condition from this context. That link says nothing
         # about where someone could address a gap with no task attached.
@@ -504,6 +506,7 @@ def snapshot(
         projects=tuple(_review_projects(tasks, scope))
         if "projects" in reads and context is None
         else (),
+        handoff=handoff_view,
     )
 
 

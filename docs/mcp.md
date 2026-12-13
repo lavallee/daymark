@@ -421,3 +421,17 @@ or `forecast:"done"` to the show view with the exact ID or source. Its result
 names the successor and its dates or explains why a new round would not be
 created. Read it again before acting if time or related records have changed.
 [Recurring-work trials](research/recurring-work.md)
+
+## Project handoff and steering
+
+Call `daymark_view` with `{"view":"handoff","project":"PROJECT","by":"ACTOR","json":true}`
+(also available on `--read-only` connections; omit `project` for the whole
+workspace or pass `after` to flag changes after a cursor). The response puts
+changed steering instructions ahead of routine work in `action_required`,
+lists unanswered questions, instructions and proposals under `unanswered`,
+distinguishes `seen` from `answered`/`picked_up`, and includes `write_guards`
+(`expected_version`, `review_token`, `question_key`). Use `daymark_view` with
+`{"view":"advise","set":["handoff-first"]}` to rank ready tasks by handoff
+urgency first. Guard replies and pickups on existing verbs with
+`expected_version` on `daymark_act` (`note`, `claim`, `release`, `done`,
+`wait`, `resume`) and `question_key` on `answer`. [Handoff and steering](handoff-steering.md)

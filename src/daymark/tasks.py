@@ -842,9 +842,11 @@ class Tasks:
 
         return self._act(id, "update", op=op, build=build, expected_version=expected_version, review_token=review_token)
 
-    def note(self, id, text, *, op=None):
+    def note(self, id, text, *, op=None, expected_version=None):
         """Append a progress note: what was done, learned, or left for the next session."""
-        return self._act(id, "note", {"text": text, "author": self.actor}, op=op)
+        return self._act(
+            id, "note", {"text": text, "author": self.actor}, op=op, expected_version=expected_version
+        )
 
     def _with_note(self, id, action, fields, note, op, expected_version):
         self._check_expected_version(expected_version)
@@ -1065,10 +1067,14 @@ class Tasks:
     def dismiss(self, id, *, op=None, expected_version=None, review_token=None):
         return self._act(id, "dismiss", op=op, expected_version=expected_version, review_token=review_token)
 
-    def claim(self, id, *, minutes=60, op=None):
+    def claim(self, id, *, minutes=60, op=None, expected_version=None):
         """Take a task so parallel workers do not collide. Fails if another holds it."""
         return self._act(
-            id, "claim", {"owner": self.actor, "lease_seconds": int(minutes) * 60}, op=op
+            id,
+            "claim",
+            {"owner": self.actor, "lease_seconds": int(minutes) * 60},
+            op=op,
+            expected_version=expected_version,
         )
 
     def take(self, *, scope=None, context=None, project=None, minutes=60, op=None):
@@ -2666,3 +2672,16 @@ class Tasks:
     def roadmap(self, project):
         """Structured product roadmap for a project: triage queue, Now/Next/Later horizons, initiatives and releases."""
         return views.roadmap_from_plan(self.plan(project))
+
+    def handoff(self, project=None, *, for_actor=None, since=None, scope=None, include_closed=False):
+        """Project or workspace handoff and steering read over priority, notes, ownership, questions and pickup evidence."""
+        from . import handoff
+
+        return handoff.read(
+            self,
+            project,
+            for_actor=for_actor,
+            since=since,
+            scope=scope,
+            include_closed=include_closed,
+        )
