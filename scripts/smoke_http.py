@@ -15,6 +15,12 @@ from pathlib import Path
 
 import httpx
 
+_PROXY_ENV_VARS = frozenset({"http_proxy", "https_proxy", "all_proxy"})
+
+
+def _loopback_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k.lower() not in _PROXY_ENV_VARS}
+
 
 def main(client_python=None):
     with tempfile.TemporaryDirectory() as directory:
@@ -40,18 +46,20 @@ def main(client_python=None):
         ]
         # The console entry point supports editable and ordinary wheel installs.
         command = [str(Path(sys.executable).parent / "daymark"), *command[3:]]
+        loopback_env = _loopback_env()
         process = subprocess.Popen(
             command,
             cwd=root,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            env=os.environ.copy(),
+            env=loopback_env,
         )
         try:
             with httpx.Client(
                 base_url=f"http://127.0.0.1:{port}",
                 timeout=2,
                 headers={"Authorization": f"Bearer {token}"},
+                trust_env=False,
             ) as client:
                 for _ in range(100):
                     if process.poll() is not None:
@@ -123,6 +131,7 @@ def main(client_python=None):
                 subprocess.run(
                     [client_python, "-I", str(Path(__file__).with_name("smoke_client.py"))],
                     cwd=root,
+                    env=loopback_env,
                     input=json.dumps([f"http://127.0.0.1:{port}", token]),
                     text=True,
                     check=True,

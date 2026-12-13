@@ -561,7 +561,7 @@ def test_duplicate_authorization_headers_are_rejected(boundary):
     assert response.status_code == 401
 
 
-def test_cli_serve_and_client_live_loopback(tmp_path):
+def test_cli_serve_and_client_live_loopback(tmp_path, monkeypatch):
     import os
     import queue
     import re
@@ -570,6 +570,9 @@ def test_cli_serve_and_client_live_loopback(tmp_path):
     import threading
     import time
     from pathlib import Path
+
+    for var in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
 
     credentials = tmp_path / "auth.json"
     credentials.write_text(
@@ -612,7 +615,7 @@ def test_cli_serve_and_client_live_loopback(tmp_path):
             match = re.search(r"http://127\.0\.0\.1:(\d+)", line)
             if match:
                 url = match.group(0)
-        assert httpx.get(f"{url}/v1/schema").status_code == 401
+        assert httpx.get(f"{url}/v1/schema", trust_env=False).status_code == 401
         with Client(url, "synthetic-live-token") as client:
             created = client.create(
                 "live-create",
