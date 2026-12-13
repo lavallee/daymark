@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Any, Self
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from .errors import ClientError, DomainError
 
@@ -13,9 +14,29 @@ _PROFILE_LOOKUP = (
 )
 
 
+def _is_loopback_url(base_url: str) -> bool:
+    host = urlsplit(base_url).hostname
+    if not host:
+        return False
+    normalized = host.rstrip(".").lower()
+    if normalized == "localhost" or normalized.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
 class Client:
     def __init__(
-        self, base_url: str, token: str, *, timeout: float = 10, transport: Any = None, read_only: bool = False
+        self,
+        base_url: str,
+        token: str,
+        *,
+        timeout: float = 10,
+        transport: Any = None,
+        read_only: bool = False,
+        trust_env: bool | None = None,
     ) -> None:
         try:
             import httpx
@@ -35,12 +56,14 @@ class Client:
         self._legacy_orientation = False
         self._service_paths = None
         self._known_profile_routes = set()
+        effective_trust_env = not _is_loopback_url(base_url) if trust_env is None else trust_env
         self._http = httpx.Client(
             base_url=base_url.rstrip("/"),
             headers={"Authorization": f"Bearer {token}"},
             timeout=timeout,
             transport=transport,
             follow_redirects=False,
+            trust_env=effective_trust_env,
         )
 
     def __enter__(self) -> Self:
@@ -330,6 +353,28 @@ class Client:
         self._require_filter("/v1/bank", "mode", recovery="Upgrade the service to use the bank.")
         return self._request("GET", "/v1/bank", params=self._params(
             mode="pick", now=now, fit=fit, scope=scope, project=project, move=move, limit=limit))
+
+    def handoff(
+        self,
+        project: str | None = None,
+        *,
+        for_actor: str | None = None,
+        since: int | str | None = None,
+        scope: str | None = None,
+        include_closed: bool = False,
+        now: Any = None,
+    ) -> Any:
+        if type(include_closed) is not bool:
+            raise DomainError("invalid", "include_closed must be true or false")
+        params = self._params(
+            project=project,
+            for_actor=for_actor,
+            since=since,
+            scope=scope,
+            include_closed=include_closed or None,
+            now=now,
+        )
+        return self._request("GET", "/v1/handoff", params=params)
 
     def matching_grant(self, *, scope: str, grantee: str | None = None, response_kind: str | None = None, now: Any = None) -> Any:
         """The caller's own standing grant for a scope. An older service has none to match."""

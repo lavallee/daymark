@@ -429,6 +429,39 @@ def create_router(store: Any) -> APIRouter:
             return _invoke(store.bank_pick, workspace, now=now, scope=scope, project=project, limit=limit, **extra)
         return _invoke(store.bank, workspace, now=now, due=mode == "due", scope=scope, project=project)
 
+    @router.get("/handoff", operation_id="daymark_v1_handoff")
+    def handoff(
+        request: Request,
+        project: str | None = Query(None, min_length=1, max_length=128),
+        for_actor: str | None = Query(None, min_length=1, max_length=200),
+        since: str | None = Query(None, max_length=80),
+        scope: str | None = Query(None, max_length=100),
+        include_closed: bool = False,
+        now: str | None = Query(None, max_length=40),
+    ) -> Any:
+        from .models import normalize_now
+        from .tasks import Tasks
+
+        actor = identity(request)
+
+        def read() -> Any:
+            tasks = Tasks(
+                store,
+                actor.workspace,
+                actor=actor.principal,
+                timezone="UTC",
+                now=normalize_now(now),
+            )
+            return tasks.handoff(
+                project,
+                for_actor=for_actor,
+                since=numeric_or_checkpoint(since),
+                scope=scope,
+                include_closed=include_closed,
+            )
+
+        return _invoke(read)
+
     @router.get("/grants/match", operation_id="daymark_v1_grant_match")
     def grant_match(request: Request, scope: str = Query(..., min_length=1, max_length=200)) -> Any:
         """The caller's own standing grant for a scope, if any. Never another actor's."""

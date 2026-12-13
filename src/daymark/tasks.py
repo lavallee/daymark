@@ -2676,7 +2676,21 @@ class Tasks:
     def handoff(self, project=None, *, for_actor=None, since=None, scope=None, include_closed=False):
         """Project or workspace handoff and steering read over priority, notes, ownership, questions and pickup evidence."""
         from . import handoff
+        from .errors import ClientError
 
+        if isinstance(self.engine, Client):
+            try:
+                return self.engine.handoff(
+                    project,
+                    for_actor=for_actor,
+                    since=since,
+                    scope=scope,
+                    include_closed=include_closed,
+                    now=self._now,
+                )
+            except ClientError as exc:
+                if exc.status_code not in {404, 405} or "get" in self.engine._paths().get("/v1/handoff", {}):
+                    raise
         return handoff.read(
             self,
             project,
