@@ -4,6 +4,20 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+Captured work must be findable.
+
+- Fix a capture being invisible on a project with no `triage` stage. `intake`
+  there wrote a parked task that `roadmap`, `plan`, `projects`, `ready`,
+  `agenda`, `inbox` and `prime` all left out. Work awaiting triage now has one
+  definition (`views.awaiting_triage`, decision A32): `agenda` and `prime`
+  report an `untriaged` count line (never in `ready`), `roadmap P` lists the
+  items under Triage and `plan P` lists stage-less ones apart as `untriaged`.
+  Captures written by earlier releases are recognised from their create event.
+  Banked captures stay out, and a task shelved with `park` is not counted.
+  `intake` records `metadata["daymark.intake"]`; a `triage` disposition clears
+  its `untriaged` flag, so `triage ID --icebox` on a project with no icebox
+  stage now records the decision where it was refused as nothing to update.
+
 ## [0.13.0] — 2026-12-13
 
 - Add dedicated `GET /v1/handoff` HTTP endpoint and single-round-trip `Client.handoff()` parity (preserving `seen_cursor` and `review_token`, with clean fallback on older servers).

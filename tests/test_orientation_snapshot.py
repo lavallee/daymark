@@ -89,6 +89,7 @@ def test_orientation_agrees_with_dated_views_and_keeps_empty_store_read_only(jso
             "activity_cursor": 0,
             "as_of": instant.isoformat(),
             "banked": 0,
+            "untriaged": 0,  # Decision A32: captures awaiting triage are counted beside the bank.
         }
         assert not connection.in_transaction
         assert not connection.execute("SELECT name FROM sqlite_master").fetchall()

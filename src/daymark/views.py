@@ -687,6 +687,75 @@ def _banked_rows(store, workspace):
     return [x for x in found if x.get("bank")]
 
 
+# -- awaiting triage: captured work nobody has decided on yet (decision A32)
+
+INTAKE = "daymark.intake"
+
+
+def awaiting_triage(item, created_parked=False) -> bool:
+    """Whether a task is a capture still waiting for a decision. The one definition.
+
+    A live, unbanked, parked task in a project awaits triage when it sits in the
+    project's ``triage`` stage, or sits on no stage and ``intake`` captured it and no
+    ``triage`` disposition has been recorded since. ``created_parked`` stands in for
+    the intake record on a capture written before that record existed: only
+    ``intake`` creates a task already parked, and ``park`` is always a later update.
+    A parked task a person shelved with ``park`` was never a capture and is not here.
+    """
+    if item["kind"] != "task" or item["archived"] or item["status"] != "parked":
+        return False
+    if item.get("bank") or not item.get("project_id"):
+        return False
+    if item.get("stage"):
+        return item["stage"] == "triage"
+    record = (item.get("metadata") or {}).get(INTAKE)
+    if record is None:
+        return bool(created_parked)
+    return bool(record.get("untriaged"))
+
+
+def _created_parked(store, workspace, id) -> bool:
+    row = store.db.execute(
+        "SELECT after_data FROM daymark_events WHERE workspace=? AND entity_id=? AND action='create' "
+        "ORDER BY seq LIMIT 1",
+        (workspace, id),
+    ).fetchone()
+    return bool(row and row[0] and json.loads(row[0]).get("status") == "parked")
+
+
+def _is_untriaged(store, workspace, item) -> bool:
+    legacy = not item.get("stage") and INTAKE not in (item.get("metadata") or {})
+    return awaiting_triage(item, legacy and _created_parked(store, workspace, item["id"]))
+
+
+def _untriaged_rows(store, workspace, scope=None, project=None):
+    """Every task awaiting triage, oldest capture first. Call inside a read transaction."""
+    base = "SELECT data FROM daymark_entities WHERE workspace=? AND kind='task' AND archived=0 AND status='parked'"
+    try:
+        rows = store.db.execute(
+            base + " AND json_extract(data,'$.bank') IS NULL AND json_extract(data,'$.project_id') IS NOT NULL "
+            "AND (json_extract(data,'$.stage') IS NULL OR json_extract(data,'$.stage')='triage')",
+            (workspace,),
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such function: json_extract" not in str(exc):
+            raise
+        rows = store.db.execute(base, (workspace,)).fetchall()
+    found = []
+    for (data,) in rows:
+        item = json.loads(data)
+        if project is not None and item.get("project_id") != project:
+            continue
+        if in_scope(item, scope) and _is_untriaged(store, workspace, item):
+            found.append(item)
+    return sorted(found, key=lambda x: (x["created_at"], x["id"]))
+
+
+def untriaged_count(store, workspace, scope=None) -> int:
+    """How many captures await triage. The working views say this and nothing more about them."""
+    return len(_untriaged_rows(store, workspace, scope))
+
+
 def _instant(value):
     """An event or record timestamp as an aware instant, or None when it does not parse."""
     try:
@@ -854,7 +923,7 @@ def agenda(store, workspace, *, now=None, days=7, scope=None, context=None, dead
         if context is not None:
             out["window"]["context"] = context
     if not deadlines:
-        out.update(waiting=[], proposed=[], later_or_undated=0, banked=0)
+        out.update(waiting=[], proposed=[], later_or_undated=0, banked=0, untriaged=0)
     statuses = ("open", "waiting") if deadlines else LIVE
     fields = ("deadline", "created_at") if deadlines else _READY_FIELDS
     with store._lock:
@@ -863,6 +932,7 @@ def agenda(store, workspace, *, now=None, days=7, scope=None, context=None, dead
         with store._transaction(write=False):
             if not deadlines:
                 out["banked"] = banked_count(store, workspace, scope)
+                out["untriaged"] = untriaged_count(store, workspace, scope)
             shown = []
             for item in _task_fields(
                 store, workspace, statuses, fields, scope=scope, context=context, deadlines=deadlines
@@ -1170,7 +1240,7 @@ def orientation(store, workspace, *, now=None, owner=None, scope=None):
     now = normalize_now(now)
     counts = dict.fromkeys(_COUNT_FIELDS, 0)
     result = {"summary": counts, "ready": [], "memories": [], "next_memory": None,
-              "as_of": now.isoformat(), "banked": 0}
+              "as_of": now.isoformat(), "banked": 0, "untriaged": 0}
     if scope is None:
         result.update(activity_cursor=0, activity_checkpoint=cursors.checkpoint(store, workspace, 0))
     else:
@@ -1180,6 +1250,7 @@ def orientation(store, workspace, *, now=None, owner=None, scope=None):
             return result
         with store._transaction(write=False):
             result["banked"] = banked_count(store, workspace, scope)
+            result["untriaged"] = untriaged_count(store, workspace, scope)
             links = _readiness_links(store, workspace)
             items = _task_fields(store, workspace, LIVE, _READY_FIELDS, scope=scope)
             eligible = (item for item in items if _count_for_summary(item, counts, now, owner, links))
@@ -1558,6 +1629,12 @@ def plan(store, workspace, project_id, *, now=None):
         by_id.update((task["id"], task) for task in tasks)
         people, labels, goals = _named(store, workspace)
         result = _build(project, tasks, by_id, people, labels, goals, now)
+        # Captures awaiting triage that sit on no stage have no lane. They are listed
+        # apart, like proposals: not work yet, and never lost (decision A32).
+        result["untriaged"] = [
+            t for t in sorted(tasks, key=lambda x: (x["created_at"], x["id"]))
+            if not t.get("stage") and _is_untriaged(store, workspace, t)
+        ]
         result["cursor"] = store.head(workspace)
     return result
 
@@ -1994,9 +2071,15 @@ def roadmap_from_plan(p: dict) -> dict:
         card["stage"] = "proposed"
         triage_items.append(card)
 
+    untriaged = {t["id"] for t in p.get("untriaged", [])}
+    for t in p.get("untriaged", []):  # Captured on a project with no triage stage.
+        triage_items.append(_roadmap_card(t, parent_titles, milestone_titles))
+
     for t in tasks_list:
         if t.get("type") in container_types or t["id"] in milestone_titles or t.get("milestone"):
             continue
+        if t["id"] in untriaged:
+            continue  # Parked on a lane only because the board has one; still undecided.
         if t["status"] == "cancelled":
             continue
         card = _roadmap_card(t, parent_titles, milestone_titles)

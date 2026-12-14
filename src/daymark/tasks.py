@@ -2572,6 +2572,9 @@ class Tasks:
                 "recheck_after": parse_when(recheck_after, self.timezone, self._now) if recheck_after else None,
                 "about": [], "watching": {}, "checked_at": None,
             }
+        # The fact that makes this a capture rather than a task someone shelved: every
+        # view that counts or lists work awaiting triage reads it (decision A32).
+        payload["metadata"] = {views.INTAKE: {"untriaged": True} if not (active or bank) else {}}
         return self.engine.execute(
             *self._ws, self._op_id(op), "create", payload, expected_version=0, **self._who
         )
@@ -2650,6 +2653,14 @@ class Tasks:
             elif accept and current["status"] in ("parked", "proposed"):
                 fields["status"] = "open"
 
+        if modes:
+            # A disposition is the decision. Record it, so a capture that stays parked on a
+            # project with no icebox stage leaves the triage queue (decision A32).
+            metadata = current.get("metadata") or {}
+            record = metadata.get(views.INTAKE)
+            if (record or {}).get("untriaged") or (record is None and not current.get("stage")):
+                decided = {k: v for k, v in (record or {}).items() if k != "untriaged"}
+                fields["metadata"] = {**metadata, views.INTAKE: decided}
         if values != (current.get("values") or {}):
             fields["values"] = values
         if milestone is not None:

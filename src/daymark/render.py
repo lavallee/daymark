@@ -476,6 +476,11 @@ def _local_agenda_text(view, now):
     return "\n".join(out)
 
 
+def untriaged_line(count: int) -> str:
+    """The one line a working view says about captures nobody has decided on."""
+    return f"{count} awaiting triage (captured, undecided; daymark roadmap PROJECT lists them)"
+
+
 def agenda_text(view: dict, now=None) -> str:
     if "window" in view:
         return _local_agenda_text(view, now)
@@ -500,6 +505,8 @@ def agenda_text(view: dict, now=None) -> str:
             out.extend("  " + line(item, now, reason=False) for item in items)
     if view.get("later_or_undated"):
         out.append(f"{view['later_or_undated']} more later or undated; see `daymark ready`.")
+    if view.get("untriaged"):
+        out.append(untriaged_line(view["untriaged"]))
     empty = "No hard deadlines in this window." if "waiting" not in view else "Nothing scheduled, waiting or proposed."
     return "\n".join(out) if out else empty
 
@@ -1147,6 +1154,10 @@ def plan_text(view: dict, now=None, by: str = "stage") -> str:
     if view["proposed"]:
         out.append(f"PROPOSED, awaiting a decision ({len(view['proposed'])})")
         out.extend("  " + line(item, now, reason=False) for item in view["proposed"])
+    on_board = {card["id"] for card in view["tasks"]}
+    if untriaged := [item for item in view.get("untriaged", ()) if item["id"] not in on_board]:
+        out.append(f"AWAITING TRIAGE, captured and undecided ({len(untriaged)})")
+        out.extend("  " + line(item, now, reason=False) for item in untriaged)
     for ref in view["external_dependencies"]:
         row = (
             f"outside this project: {ref['id']} {ref['title']} [{ref['status']}] "
@@ -1644,6 +1655,8 @@ def prime_text(tasks, where: str | None = None, *, context=None, brief=False, mc
         out.append("  " + state["summary_note"])
     if state.get("banked"):
         out.append(f"  {state['banked']} banked (out of sight; daymark bank pick when there is spare time)")
+    if state.get("untriaged"):
+        out.append("  " + untriaged_line(state["untriaged"]))
     if state["ready"]:
         out.append("Most pressing")
         for item in state["ready"]:
