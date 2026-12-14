@@ -169,7 +169,7 @@ TOOLS = [
         "name": "daymark_act",
         "description": "note/done/release:text. wait:on/until. defer:until. block/unblock:on. "
         "take:no id. move:stage,place=after:ID|before:ID|first|last. assess:state/text. "
-        "remind:when,recipient. intake:text=title,project,disposition=bank. triage:disposition,stage. "
+        "remind:when,recipient. intake:text=title,project,source,disposition=bank. triage:disposition,stage. "
         "bank:recheck_after,about. bank_keep. obviate:by,evidence. ask:text,recipient,set,choice=rec. answer:text/choice,question_key. followup:text,when=2h. use_profile:id/set/drop. restore_profile:id+expected_version.",
         "inputSchema": {
             "type": "object",
@@ -189,6 +189,7 @@ TOOLS = [
                 "choice": {"type": "integer"},
                 "context": {"type": "string"},
                 "project": {"type": "string"},
+                "source": {"type": "string"},
                 "scope": {"type": "string"},
                 "minutes": {"type": "integer"},
                 "state": {
@@ -295,7 +296,7 @@ _ACT_ARGS = {
     "claim": {"minutes", "expected_version"},
     "move": {"stage", "place"},
     "park": {"text", "expected_version", "review_token"},
-    "intake": {"text", "project", "disposition", "recheck_after"},
+    "intake": {"text", "project", "disposition", "recheck_after", "source"},
     "triage": {"disposition", "stage", "recheck_after", "text"},
     "bank": {"recheck_after", "about", "text", "expected_version"},
     "bank_keep": {"recheck_after", "text", "expected_version"},
@@ -451,7 +452,7 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
         if action == "intake":
             return tasks.intake(
                 args["text"], args["project"], bank=args.get("disposition") == "bank",
-                recheck_after=args.get("recheck_after"), op=op,
+                recheck_after=args.get("recheck_after"), source=args.get("source"), op=op,
             )
         if action == "note":
             item = tasks.note(id, args["text"], op=op, expected_version=args.get("expected_version"))

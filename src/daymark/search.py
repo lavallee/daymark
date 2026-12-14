@@ -64,8 +64,11 @@ def _rows(store, workspace, kind, status, scope, after, search_description, clai
     sql = " FROM daymark_entities WHERE workspace=? AND kind=? AND archived=?"
     args = [workspace, kind, int(archived)]
     if source is not None:
-        sql += " AND id=(SELECT entity_id FROM daymark_sources WHERE workspace=? AND system=? AND kind=? AND ref_id=?)"
-        args.extend([workspace, source.system, source.kind, source.id])
+        # The one entity this exact source names: the owner of a kernel source reference, or the
+        # capture whose ``intake --source`` recorded the text. More than one is refused there.
+        owner = store._source_owner(workspace, source)
+        sql += " AND id=?" if owner is not None else " AND 0"
+        args.extend([owner] if owner is not None else [])
     if status is not None:
         sql += " AND status=?"
         args.append(status)

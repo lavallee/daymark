@@ -2574,7 +2574,14 @@ class Tasks:
             }
         # The fact that makes this a capture rather than a task someone shelved: every
         # view that counts or lists work awaiting triage reads it (decision A32).
-        payload["metadata"] = {views.INTAKE: {"untriaged": True} if not (active or bank) else {}}
+        record = {} if active or bank else {"untriaged": True}
+        if source is not None:
+            if not isinstance(source, str) or not 1 <= len(source) <= 700:
+                raise DomainError("invalid", "An intake source is 1 to 700 characters of text")
+            # Kept whatever fields the project declares, so the capture can be found by it:
+            # a SYSTEM:KIND:ID source reads in place of the ID (decision A33).
+            record["source"] = source
+        payload["metadata"] = {views.INTAKE: record}
         return self.engine.execute(
             *self._ws, self._op_id(op), "create", payload, expected_version=0, **self._who
         )

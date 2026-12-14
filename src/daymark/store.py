@@ -3123,12 +3123,51 @@ class Store:
             ).fetchall()
             return [{"workspace": row[0], "entities": row[1]} for row in rows]
 
+    def _source_owner(self, workspace, ref):
+        """The one entity an exact source names, or None. Call inside a read transaction.
+
+        A source names the owner of a kernel source reference (unique in a workspace) and
+        any capture whose ``intake --source`` recorded the same text. The second is a label
+        nothing keeps unique, so more than one match is refused with the matching IDs.
+        """
+        from . import views
+
+        row = self.db.execute(
+            "SELECT entity_id FROM daymark_sources WHERE workspace=? AND system=? AND kind=? AND ref_id=?",
+            (workspace, ref.system, ref.kind, ref.id),
+        ).fetchone()
+        owners = {row[0]} if row is not None else set()
+        owners.update(views.capture_owners(self, workspace, f"{ref.system}:{ref.kind}:{ref.id}"))
+        if len(owners) > 1:
+            raise DomainError(
+                "conflict",
+                f"{len(owners)} items match this source",
+                ["Matching IDs: " + ", ".join(sorted(owners)), "Read one by its ID."],
+            )
+        return next(iter(owners), None)
+
     def _read_entity(self, read, workspace, id, source, *args, **kwargs):
         """Resolve a source and inspect its owner within the very same snapshot."""
         if source is None:
             if id is None:
                 invalid("An entity ID or source reference is required")
-            return read(self, workspace, id, *args, **kwargs)
+            if not isinstance(id, str) or id.count(":") < 2:
+                return read(self, workspace, id, *args, **kwargs)
+            # The text has the shape of a source. An ID always wins; only when no entity
+            # has this ID is it read as the exact source of a capture.
+            try:
+                ref = SourceRef.parse_ref(id)
+            except DomainError:
+                return read(self, workspace, id, *args, **kwargs)
+            with self._lock:
+                if not self._has_schema():
+                    return read(self, workspace, id, *args, **kwargs)
+                with self._transaction(write=False):
+                    known = self.db.execute(
+                        "SELECT 1 FROM daymark_entities WHERE workspace=? AND id=?", (workspace, id)
+                    ).fetchone()
+                    owner = None if known else self._source_owner(workspace, ref)
+                    return read(self, workspace, owner or id, *args, **kwargs)
         if id is not None:
             invalid("Choose an entity ID or a source reference")
         ref = SourceRef.parse_ref(source)
@@ -3136,14 +3175,10 @@ class Store:
             if not self._has_schema():
                 raise DomainError("not_found", "No entity owns this source")
             with self._transaction(write=False):
-                row = self.db.execute(
-                    "SELECT entity_id FROM daymark_sources "
-                    "WHERE workspace=? AND system=? AND kind=? AND ref_id=?",
-                    (workspace, ref.system, ref.kind, ref.id),
-                ).fetchone()
-                if row is None:
+                owner = self._source_owner(workspace, ref)
+                if owner is None:
                     raise DomainError("not_found", "No entity owns this source")
-                return read(self, workspace, row[0], *args, **kwargs)
+                return read(self, workspace, owner, *args, **kwargs)
 
     def brief(self, workspace, id=None, *, now=None, owner=None, before_note=None, source=None, actor=None):
         from . import brief

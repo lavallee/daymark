@@ -46,7 +46,7 @@ Every read/write command supports `--json`, `--db PATH`, `--workspace NAME`, and
 - `daymark wait ID --on WHO` / `daymark defer ID D` — park on someone or hide until a date.
 - `daymark note ID "text" [--if-version N]` / `daymark remember "fact"` — append guarded task notes or durable workspace facts.
 - `daymark plan PROJECT [--by stage|milestone]` / `daymark move ID --stage S [--after X]` — project board view & ordering.
-- `daymark intake "Title" --project P [--type feature|bug|perf|pitch|research] [--impact ...] [--area A] [--source S]` — capture product items into parked `triage` without cluttering `ready`.
+- `daymark intake "Title" --project P [--type feature|bug|perf|pitch|research] [--impact ...] [--area A] [--source S]` — capture product items into parked `triage` without cluttering `ready`. A `--source system:kind:id` then reads in place of the ID (`daymark show SOURCE`); an ID always wins and an ambiguous source fails with the matching IDs.
 - `daymark triage [--project P]` — list captures awaiting triage, oldest first, with project, type, source and age; never writes. `agenda` and `prime` show the same count.
 - `daymark triage ID --accept|--stage S|--icebox|--dismiss|--duplicate-of OTHER [--horizon now|next|later] [--appetite small|medium|big]` — disposition triaged items into the roadmap or drop/duplicate.
 - `daymark roadmap PROJECT` — product roadmap view (triage queue, Now/Next/Later/Icebox/Shipped horizons, initiatives, releases, health).

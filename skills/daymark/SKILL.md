@@ -119,7 +119,10 @@ and is still awaiting triage: `agenda` and `prime` show an `untriaged` count
 and `roadmap P` lists it under Triage, so a capture is never invisible.
 `daymark triage [--project P]` with no ID lists everything awaiting triage,
 oldest first, with project, type, source and age (MCP `daymark_view` with
-`view: "triage"`); it never writes. Manage the roadmap with `daymark roadmap P` (MCP `daymark_view` with
+`view: "triage"`); it never writes. An `intake --source system:kind:id` reads
+in place of the ID (`daymark show telegram:70:5`, or `show --source`); an ID
+always wins, and a source that matches more than one item fails with the
+matching IDs instead of picking one. Manage the roadmap with `daymark roadmap P` (MCP `daymark_view` with
 `view: "roadmap"`, `id: P`) and `daymark triage ID --accept|--stage S|--icebox|--dismiss|--duplicate-of OTHER [--horizon now|next|later] [--appetite small|medium|big] [--milestone M] [--parent INIT]`.
 
 Low-priority work that holds nothing up lives in the bank: `daymark bank ID

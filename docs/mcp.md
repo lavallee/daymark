@@ -241,6 +241,7 @@ Clients using the 2024-11-05 or 2025-03-26 revision receive the JSON in `content
 | What changed since the person approved version 1? | `{"view":"show","id":"sample","since_version":1,"json":true}` |
 | What did the last worker record? | `{"view":"show","id":"sample","brief":true,"json":true}` |
 | Which task came from this external reference? | `{"view":"show","source":"samples:sheet:Q-41","brief":true,"json":true}` |
+| Which capture came from this message? | The same call: an `intake` `source` of the form `system:kind:id` resolves like a source reference, also when passed as `id`. More than one match is a `conflict` that lists the IDs. |
 | Can I read the whole note? | `{"view":"show","id":"sample","note":"NOTE_ID","json":true}` |
 | Which goal conditions can move in this scope? | `{"view":"explore","scope":"workshop","json":true}` |
 | How do I record a reply to a wait I reviewed? | Call `daymark_act` with `action:"resume"`, the task ID, and the `expected_version` and `review_token` from that review. A changed wait returns a conflict. `wait` accepts the same guards. |

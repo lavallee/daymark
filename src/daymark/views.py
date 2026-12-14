@@ -752,8 +752,33 @@ def _untriaged_rows(store, workspace, scope=None, project=None):
 
 
 def capture_source(item):
-    """Where a capture came from, as ``intake --source`` recorded it, or None."""
-    return (item.get("values") or {}).get("source") or None
+    """Where a capture came from, as ``intake --source`` recorded it, or None.
+
+    ``intake`` keeps the text in its record. A capture from 0.13.0 or earlier has it
+    only as the project's ``source`` field value, when the project declared one.
+    """
+    record = (item.get("metadata") or {}).get(INTAKE) or {}
+    return record.get("source") or (item.get("values") or {}).get("source") or None
+
+
+def capture_owners(store, workspace, text) -> list[str]:
+    """IDs of the tasks captured from exactly this source text, archived included. In a read transaction.
+
+    An intake source is a label, not a kernel source reference: nothing makes it unique,
+    so this can return several. The caller decides what more than one means.
+    """
+    base = "SELECT data FROM daymark_entities WHERE workspace=? AND kind='task'"
+    try:
+        rows = store.db.execute(
+            base + " AND (json_extract(data,'$.metadata.\"daymark.intake\".source')=? "
+            "OR json_extract(data,'$.values.source')=?)",
+            (workspace, text, text),
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such function: json_extract" not in str(exc):
+            raise
+        rows = store.db.execute(base, (workspace,)).fetchall()
+    return sorted(item["id"] for item in (json.loads(data) for (data,) in rows) if capture_source(item) == text)
 
 
 def triage_queue(store, workspace, *, now=None, scope=None, project=None):
@@ -2064,7 +2089,7 @@ def _roadmap_card(task: dict, parent_titles: dict[str, str], milestone_titles: d
         "appetite": values.get("appetite"),
         "impact": values.get("impact"),
         "area": values.get("area"),
-        "source": values.get("source"),
+        "source": capture_source(task),
         "parent_id": task.get("parent_id"),
         "parent_title": parent_titles.get(task["parent_id"]) if task.get("parent_id") else None,
         "milestone_id": task.get("milestone_id"),

@@ -832,6 +832,8 @@ def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
         if state.get("cycle"):
             out.append(_cycle_line(item["id"], state["cycle"]))
     out.extend(source_text(ref) for ref in item["source_refs"])
+    if captured := (item.get("metadata") or {}).get("daymark.intake", {}).get("source"):
+        out.append(_single_line(f"captured from {captured}"))
     if item["description"]:
         out.append(item["description"])
     for key, label in (
@@ -1510,7 +1512,7 @@ Commands (add --json to any for structured output)
   daymark show ID [--since-version N]   current detail or changes since a reviewed version
     A circular wait names the child and prerequisite links to review.
   daymark show ID --forecast skip|done   calendar effect for one round (MCP show: forecast=skip|done)
-  Use an exact source in place of ID when given one. Refresh before a decision.
+  Use an exact source (SYSTEM:KIND:ID, an intake --source too) in place of ID when given one. Refresh before a decision.
   daymark activity [--after CURSOR]  recent changes, or changes after a saved checkpoint
   daymark add "Title" [--due D] [--plan D] [--start D] [--every R] [-p 1-4]
               [--after ID] [--parent ID] [--project ID] [--assignee WHO] [--delegate WHO]

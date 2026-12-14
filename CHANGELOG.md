@@ -22,6 +22,17 @@ Captured work must be findable.
   source and age. It never writes and never creates a database. The same read
   is `Tasks.triage_queue()`, MCP `daymark_view` `view="triage"` and
   `GET /v1/triage`. `daymark triage ID ...` is unchanged.
+- Fix `daymark show telegram:70:5` returning `not_found` for a capture taken
+  with `intake --source telegram:70:5`. An exact source resolved only kernel
+  source references, which `intake` never wrote: it stored the text as the
+  project's `source` field value, and dropped it on a project with no such
+  field. `intake` now keeps the source on every capture, and a source of the
+  form `system:kind:id` resolves in `show` (all forms, as `--source` or in
+  place of the ID), `find --source`, MCP `show` and `GET /v1/source`
+  (decision A33). An ID always wins over a source of the same text; a source
+  that matches more than one item fails with `conflict` and the matching IDs.
+  MCP `intake` accepts `source`. Known limit: a capture made by an earlier
+  release on a project without a `source` field never stored its source.
 
 ## [0.13.0] — 2026-12-13
 

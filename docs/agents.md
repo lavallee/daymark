@@ -215,7 +215,7 @@ daymark propose "Check the smoke alarms" --plan +2w --source mail:message:42
 | `prepare ANCHOR_ID --step "Title:Nd" ...` | Generate backward-dated preparation tasks as `proposed` items anchored to a dated task or milestone. |
 | `overlay set ID [--plan D] [--focus N]` / `overlay list` / `overlay clear ID` | Keep a private per-actor planning overlay over a shared task without altering shared dates or focus. |
 | `project share P --actor WHO --role owner\|editor\|viewer` / `sync pull\|push` | Set optional per-project member roles, or export/apply conflict-aware incremental sync bundles across machines. |
-| `intake "T" --project P [--type feature\|bug\|perf\|pitch\|research] [--impact ...] [--area A] [--source S]` | Capture a product feature, bug, performance idea, pitch, or research item straight into the project's parked `triage` stage without cluttering `ready` or `Today`. A project with no `triage` stage takes the capture parked on no stage. Either way it is awaiting triage until a `triage` disposition: `agenda` and `prime` report an `untriaged` count (one line, never in `ready`), `triage` with no ID and `roadmap P` list it, and `plan P` lists it apart as `untriaged`. A task a person shelved with `park` is not a capture and is not counted; a banked capture stays out. |
+| `intake "T" --project P [--type feature\|bug\|perf\|pitch\|research] [--impact ...] [--area A] [--source S]` | Capture a product feature, bug, performance idea, pitch, or research item straight into the project's parked `triage` stage without cluttering `ready` or `Today`. `--source S` is kept on the capture on any project and, as `system:kind:id`, reads in place of its ID. A project with no `triage` stage takes the capture parked on no stage. Either way it is awaiting triage until a `triage` disposition: `agenda` and `prime` report an `untriaged` count (one line, never in `ready`), `triage` with no ID and `roadmap P` list it, and `plan P` lists it apart as `untriaged`. A task a person shelved with `park` is not a capture and is not counted; a banked capture stays out. |
 | `triage [--project P]` | List the captures awaiting triage, oldest first: id, title, project, type, source and age in days (`--json` rows carry `id`, `title`, `project_id`, `type`, `source`, `stage`, `version`, `created_at`, `age_days`). It never writes and never creates a database. MCP: `daymark_view` with `view: "triage"` and optional `project`, `scope`; HTTP: `GET /v1/triage`; Python: `Tasks.triage_queue(project=None, scope=None)`. The count matches the `untriaged` count in `agenda` and `prime`. |
 | `triage ID --accept [--stage S] [--horizon now\|next\|later] [--appetite small\|medium\|big] \| --icebox \| --dismiss \| --duplicate-of OTHER` | Disposition a triaged item into the roadmap/backlog, active cycle, icebox, or drop/duplicate with a note. |
 | `bank ID [--recheck-after D] [--about REF ...] [--note T]` / `intake ... --bank` / `triage ID --bank` | Bank a task: parked with a distinct `bank` record, so it is out of `ready`, `agenda`, `inbox`, `whose_move`, `explore` frontier work and the roadmap lanes. `agenda` and `prime` report only a `banked` count. `resume` un-banks; `done`, `cancel` or `reopen` drop the record. A project `plan` leaves banked tasks out of its tasks, lanes and totals and reports `rollup.banked`. There is no default timer. |
@@ -529,6 +529,23 @@ refused with `conflict`. Recover that record with
 the original capture. Read the stored proposal before deciding whether a new
 message expresses the same intent. A source can still belong to an archived
 or dismissed record. Lookup uses only the current workspace.
+
+An `intake --source` reads the same way. `intake` keeps the text on the
+capture whatever fields the project declares, and when it has the form
+`system:kind:id` every read that takes an exact source resolves it:
+`show SOURCE` or `show --source SOURCE` (with `--brief`, `--note`,
+`--since-version` and `--forecast`), `find --source SOURCE`, MCP
+`daymark_view` `show` with `source` or `id`, and `GET /v1/source`. Three rules
+keep this from guessing. An ID always wins: text given in place of the ID is
+read as a source only when no entity has that ID. An intake source is a label
+that nothing keeps unique (two ideas can come from one message), so when a
+source matches more than one item the read fails with `conflict` and lists the
+matching IDs; over HTTP the error carries no detail, and `triage` or
+`roadmap`, which print each source, tell them apart. Free text that is not
+`system:kind:id` stays a label: it is shown, and `find TEXT` reaches the item
+by its title. No write verb takes a source in place of an ID; resolve it with
+`show` first. A capture made by 0.13.0 or earlier on a project with no
+`source` field did not keep its source and can be found only by title.
 
 Use `tasks.show(source="catalog:drawing:page:42")`, `tasks.brief(source=...)`
 or `tasks.read_note(None, note_id, source=...)` in Python. The ID component
