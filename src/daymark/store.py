@@ -3099,6 +3099,12 @@ class Store:
 
         return views.bank_pick(self, workspace, now=now, fit=fit, scope=scope, project=project, move=move, limit=limit)
 
+    def triage_queue(self, workspace, *, now=None, scope=None, project=None):
+        """Captures awaiting triage, oldest first. See views.triage_queue."""
+        from . import views
+
+        return views.triage_queue(self, workspace, now=now, scope=scope, project=project)
+
     def explore(self, workspace, goal_id=None, *, now=None, scope=None):
         """The conditions behind a goal (or every goal): what is met, what is next,
         and where nothing is moving. See views.explore."""

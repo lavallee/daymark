@@ -17,6 +17,11 @@ Captured work must be findable.
   `intake` records `metadata["daymark.intake"]`; a `triage` disposition clears
   its `untriaged` flag, so `triage ID --icebox` on a project with no icebox
   stage now records the decision where it was refused as nothing to update.
+- Add `daymark triage [--project P] [--json]`: with no ID it lists the
+  captures awaiting triage, oldest first, with id, title, project, type,
+  source and age. It never writes and never creates a database. The same read
+  is `Tasks.triage_queue()`, MCP `daymark_view` `view="triage"` and
+  `GET /v1/triage`. `daymark triage ID ...` is unchanged.
 
 ## [0.13.0] — 2026-12-13
 

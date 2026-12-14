@@ -604,8 +604,9 @@ def _simple_commands(sub) -> None:
     intake.add_argument("--active", action="store_true", help="Place directly in ready/open instead of parked triage")
     intake.add_argument("--bank", action="store_true", help="Bank it: parked and out of every working view, triage included")
     intake.add_argument("--recheck-after", metavar="D", help="With --bank, the date to look at it again")
-    triage = add("triage", "Disposition a triaged product item (accept, move stage, icebox or dismiss)", writes=True)
-    triage.add_argument("id")
+    triage = add("triage", "List captures awaiting triage, or disposition one (accept, move stage, icebox or dismiss)", writes=True)
+    triage.add_argument("id", nargs="?", help="The item to disposition; leave out to list what awaits triage")
+    triage.add_argument("--project", metavar="P", help="Without an ID: list only this project's captures")
     triage.add_argument("--accept", action="store_true", help="Accept out of triage into backlog (or --stage)")
     triage.add_argument("--stage", metavar="S")
     triage.add_argument("--icebox", action="store_true", help="Park in icebox")
@@ -910,6 +911,8 @@ def _simple_write(args):
         return any(x is not None for x in (args.capacity, args.planned_tasks, args.title, args.note))
     if args.command == "ritual":
         return args.action == "close" and bool(args.record)
+    if args.command == "triage":
+        return args.id is not None  # Without an ID it lists what awaits triage and never writes.
     return hasattr(args, "op")
 
 
@@ -1233,7 +1236,22 @@ def _simple(args, engine) -> int:
             recheck_after=args.recheck_after,
             op=op,
         ))
+    elif name == "triage" and args.id is None:
+        from .models import DomainError
+
+        chosen = [flag for flag in ("accept", "stage", "icebox", "dismiss", "duplicate_of", "horizon", "appetite",
+                                    "impact", "area", "milestone", "parent", "priority", "note", "bank",
+                                    "recheck_after") if getattr(args, flag) not in (None, False)]
+        if chosen or args.op:
+            raise DomainError("invalid", "A triage disposition needs the ID of the item to decide",
+                              ["Run daymark triage [--project P] to list what awaits triage."])
+        rows = tasks.triage_queue(project=args.project)
+        out(rows, render.triage_queue_text(rows))
     elif name == "triage":
+        if args.project is not None:
+            from .models import DomainError
+
+            raise DomainError("invalid", "--project selects the list; leave it out when you disposition an ID")
         entity(tasks.triage(
             args.id,
             accept=args.accept,

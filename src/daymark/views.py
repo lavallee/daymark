@@ -751,6 +751,45 @@ def _untriaged_rows(store, workspace, scope=None, project=None):
     return sorted(found, key=lambda x: (x["created_at"], x["id"]))
 
 
+def capture_source(item):
+    """Where a capture came from, as ``intake --source`` recorded it, or None."""
+    return (item.get("values") or {}).get("source") or None
+
+
+def triage_queue(store, workspace, *, now=None, scope=None, project=None):
+    """The captures awaiting triage, oldest first: what to decide on, and how long each has waited.
+
+    Reads only. Each row is the identity of one capture (``id``, ``title``, ``project_id``,
+    ``type``, ``source``, ``stage``, ``version``, ``created_at``) and ``age_days``, the whole days since capture.
+    """
+    now = normalize_now(now)
+    if scope is not None and not isinstance(scope, str):
+        raise DomainError("invalid", "Scope must be a name or an empty string")
+    if project is not None and not isinstance(project, str):
+        raise DomainError("invalid", "Project must be an ID")
+    with store._lock:
+        if not _usable(store):
+            return []
+        with store._transaction(write=False):
+            if project is not None and store._project(workspace, project) is None:
+                raise DomainError("not_found", "Project not found")
+            rows = _untriaged_rows(store, workspace, scope, project)
+    return [
+        {
+            "id": item["id"],
+            "title": item["title"],
+            "project_id": item["project_id"],
+            "type": item.get("type"),
+            "source": capture_source(item),
+            "stage": item.get("stage"),
+            "version": item["version"],
+            "created_at": item["created_at"],
+            "age_days": max(0, (now - normalize_now(item["created_at"])).days),
+        }
+        for item in rows
+    ]
+
+
 def untriaged_count(store, workspace, scope=None) -> int:
     """How many captures await triage. The working views say this and nothing more about them."""
     return len(_untriaged_rows(store, workspace, scope))

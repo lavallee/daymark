@@ -478,7 +478,22 @@ def _local_agenda_text(view, now):
 
 def untriaged_line(count: int) -> str:
     """The one line a working view says about captures nobody has decided on."""
-    return f"{count} awaiting triage (captured, undecided; daymark roadmap PROJECT lists them)"
+    return f"{count} awaiting triage (captured, undecided; daymark triage lists them)"
+
+
+def triage_queue_text(rows, *, mcp=False) -> str:
+    """Captures awaiting triage, oldest first, one per line: id, title, project, type, source and age."""
+    if not rows:
+        return "Nothing is awaiting triage."
+    lines = []
+    for row in rows:
+        facts = [x for x in (row["project_id"], row.get("type"), row.get("source")) if x]
+        age = "today" if not row["age_days"] else f"{row['age_days']}d"
+        lines.append(_single_line(f"{row['id']}  {row['title']}  [{', '.join(facts)}]  {age}"))
+    decide = "daymark_act triage id=ID disposition=accept|icebox|dismiss|bank" if mcp else \
+        "daymark triage ID --accept | --icebox | --dismiss | --bank"
+    lines.append(f"{len(rows)} awaiting triage, oldest first. Decide each: {decide}")
+    return "\n".join(lines)
 
 
 def agenda_text(view: dict, now=None) -> str:
@@ -1567,6 +1582,7 @@ Projects (as plain or as structured as the work needs)
       a stage sets the status; done, cancel and reopen move the card too
   daymark project add|set|stages|types|fields|config|presets   shape a project (presets: simple, kanban, milestones, epics, event, product)
   daymark intake "T" --project P [--type feature|bug|perf|pitch|research] [--impact low|medium|high|critical] [--area A] [--source S]   park in triage out of Today
+  daymark triage [--project P]   list captures awaiting triage, oldest first; never writes
   daymark triage ID --accept [--stage S] [--horizon now|next|later] [--appetite small|medium|big] | --icebox | --dismiss | --duplicate-of OTHER
   daymark bank ID [--recheck-after D] [--about REF]   park low-priority work out of every view; resume ID un-banks (no timer)
   daymark bank pick [--fit MIN] [--project P] [--move agent|person]   spare-capacity candidates, read-only; claim ID takes one

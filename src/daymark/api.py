@@ -429,6 +429,15 @@ def create_router(store: Any) -> APIRouter:
             return _invoke(store.bank_pick, workspace, now=now, scope=scope, project=project, limit=limit, **extra)
         return _invoke(store.bank, workspace, now=now, due=mode == "due", scope=scope, project=project)
 
+    @router.get("/triage", operation_id="daymark_v1_triage")
+    def triage(
+        request: Request,
+        scope: str | None = Query(None, max_length=100),
+        project: str | None = Query(None, min_length=1, max_length=128),
+        now: str | None = Query(None, max_length=40),
+    ) -> Any:
+        return _invoke(store.triage_queue, identity(request).workspace, now=now, scope=scope, project=project)
+
     @router.get("/handoff", operation_id="daymark_v1_handoff")
     def handoff(
         request: Request,

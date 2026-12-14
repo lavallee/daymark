@@ -354,6 +354,12 @@ class Client:
         return self._request("GET", "/v1/bank", params=self._params(
             mode="pick", now=now, fit=fit, scope=scope, project=project, move=move, limit=limit))
 
+    def triage_queue(self, *, now: Any = None, scope: str | None = None, project: str | None = None) -> Any:
+        if "get" not in self._paths().get("/v1/triage", {}):
+            raise DomainError("invalid", "This service does not list work awaiting triage",
+                              ["Upgrade the service, or read each project with roadmap."])
+        return self._request("GET", "/v1/triage", params=self._params(now=now, scope=scope, project=project))
+
     def handoff(
         self,
         project: str | None = None,

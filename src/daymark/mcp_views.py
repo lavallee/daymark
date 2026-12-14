@@ -230,6 +230,12 @@ def read_view(tasks, args, *, read_only=False):
                 for x in items]})
         return render.bank_text(items, now)
 
+    if view == "triage":
+        rows = tasks.triage_queue(project=args.get("project"), scope=args.get("scope"))
+        if structured:
+            return StructuredView({"count": len(rows), "items": [render.compact(row) for row in rows]})
+        return render.triage_queue_text(rows, mcp=True)
+
     if view == "projects":
         data = tasks.projects(scope=args.get("scope"))
         if structured:

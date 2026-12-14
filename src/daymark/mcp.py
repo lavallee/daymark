@@ -63,7 +63,7 @@ TOOLS = [
         "name": "daymark_view",
         "annotations": {"readOnlyHint": True},
         "description": 'json=data. scope ""=unscoped. show id/source/forecast. ready project/explain. agenda local_day. '
-        "find source+scope. bank mode,fit,move. advise set/drop. profiles strategy. watch id/after/by. inbox/digest by=actor. handoff project/by/after.",
+        "find source+scope. bank mode,fit,move. triage project. advise set/drop. profiles strategy. watch id/after/by. inbox/digest by=actor. handoff project/by/after.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -86,6 +86,7 @@ TOOLS = [
                         "roadmap",
                         "handoff",
                         "bank",
+                        "triage",
                         "goals",
                         "goal",
                     ],
@@ -264,6 +265,7 @@ _VIEW_ARGS = {
     "roadmap": {"id"},
     "handoff": {"id", "project", "by", "after", "scope"},
     "bank": {"mode", "fit", "scope", "project", "move", "limit"},
+    "triage": {"project", "scope"},
     "projects": {"scope"},
     "goal": {"id"},
 }

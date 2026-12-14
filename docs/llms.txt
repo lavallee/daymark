@@ -47,6 +47,7 @@ Every read/write command supports `--json`, `--db PATH`, `--workspace NAME`, and
 - `daymark note ID "text" [--if-version N]` / `daymark remember "fact"` — append guarded task notes or durable workspace facts.
 - `daymark plan PROJECT [--by stage|milestone]` / `daymark move ID --stage S [--after X]` — project board view & ordering.
 - `daymark intake "Title" --project P [--type feature|bug|perf|pitch|research] [--impact ...] [--area A] [--source S]` — capture product items into parked `triage` without cluttering `ready`.
+- `daymark triage [--project P]` — list captures awaiting triage, oldest first, with project, type, source and age; never writes. `agenda` and `prime` show the same count.
 - `daymark triage ID --accept|--stage S|--icebox|--dismiss|--duplicate-of OTHER [--horizon now|next|later] [--appetite small|medium|big]` — disposition triaged items into the roadmap or drop/duplicate.
 - `daymark roadmap PROJECT` — product roadmap view (triage queue, Now/Next/Later/Icebox/Shipped horizons, initiatives, releases, health).
 - `daymark bank ID [--recheck-after D] [--about REF]` / `daymark bank pick [--fit MINUTES]` / `daymark bank list [--due]` / `daymark bank keep ID` — park low-priority work out of working views and pick candidates when spare time fits.
@@ -60,7 +61,7 @@ Every read/write command supports `--json`, `--db PATH`, `--workspace NAME`, and
 `daymark mcp` serves 6 stdio tools with zero extra dependencies (`--read-only` exposes only `daymark_prime` and `daymark_view`):
 
 - `daymark_prime` — check database, workspace, actor, and current work (`{"brief": true}` for compact check).
-- `daymark_view` — read views (`ready`, `agenda`, `show`, `find`, `activity`, `explore`, `advise`, `profiles`, `projects`, `roadmap`, `bank`, `handoff`); pass `"json": true` for `structuredContent`.
+- `daymark_view` — read views (`ready`, `agenda`, `show`, `find`, `activity`, `explore`, `advise`, `profiles`, `projects`, `roadmap`, `triage`, `bank`, `handoff`); pass `"json": true` for `structuredContent`.
 - `daymark_add` — capture a task or proposal (`"proposed": true`); always supply a stable `"op"`.
 - `daymark_edit` — update fields with `"expected_version"` and `"op"`.
 - `daymark_act` — `claim`, `take`, `release`, `note`, `done`, `skip`, `wait`, `resume`, `accept`, `dismiss`, `remind`, `undo`, `unarchive`, `intake`, `triage`, `bank`, `bank_keep`, `obviate`, `use_profile`, `restore_profile` (supports `"expected_version"` on `note`, `claim`, `release`, `done`, `wait`, `resume`).

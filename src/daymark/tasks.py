@@ -2680,6 +2680,11 @@ class Tasks:
             return self.note(id, reason_note, op=op)
         return self._act(id, "update", fields, op=op)
 
+    def triage_queue(self, *, project=None, scope=None):
+        """The captures awaiting triage, oldest first, each with its project, type, source and age. Never writes."""
+        extra = {k: v for k, v in (("scope", scope), ("project", project)) if v is not None}
+        return self.engine.triage_queue(*self._ws, now=self._now, **extra)
+
     def roadmap(self, project):
         """Structured product roadmap for a project: triage queue, Now/Next/Later horizons, initiatives and releases."""
         return views.roadmap_from_plan(self.plan(project))

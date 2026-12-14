@@ -116,7 +116,10 @@ features, bugs, performance ideas, pitches, and research with
 — items land parked in `triage` so they never clutter `ready` or `Today` until
 triaged. On a project with no `triage` stage the capture is parked on no stage
 and is still awaiting triage: `agenda` and `prime` show an `untriaged` count
-and `roadmap P` lists it under Triage, so a capture is never invisible. Manage the roadmap with `daymark roadmap P` (MCP `daymark_view` with
+and `roadmap P` lists it under Triage, so a capture is never invisible.
+`daymark triage [--project P]` with no ID lists everything awaiting triage,
+oldest first, with project, type, source and age (MCP `daymark_view` with
+`view: "triage"`); it never writes. Manage the roadmap with `daymark roadmap P` (MCP `daymark_view` with
 `view: "roadmap"`, `id: P`) and `daymark triage ID --accept|--stage S|--icebox|--dismiss|--duplicate-of OTHER [--horizon now|next|later] [--appetite small|medium|big] [--milestone M] [--parent INIT]`.
 
 Low-priority work that holds nothing up lives in the bank: `daymark bank ID
