@@ -12,6 +12,7 @@ result without writing again.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import secrets
@@ -2495,6 +2496,46 @@ class Tasks:
 
     # -- product management: triage intake, disposition and roadmap
 
+    @staticmethod
+    def capture_meta(meta):
+        """Check provenance for a capture: a small flat record of named scalars.
+
+        ``meta`` is a mapping, or ``KEY=VALUE`` text pairs as the command line gives them
+        (the value is then kept as text). Keys are 1 to 64 letters, digits, ``_``, ``.`` or
+        ``-``, starting with a letter or digit. Values are text of 1 to 2,000 characters,
+        numbers or booleans. At most 50 keys. A repeated key is refused, not overwritten.
+        """
+        if meta is None:
+            return {}
+        pairs = []
+        if isinstance(meta, dict):
+            pairs = list(meta.items())
+        elif isinstance(meta, (list, tuple)):
+            for pair in meta:
+                key, sep, text = pair.partition("=") if isinstance(pair, str) else ("", "", "")
+                if not sep:
+                    raise DomainError("invalid", "Capture metadata is written KEY=VALUE")
+                pairs.append((key.strip(), text))
+        else:
+            raise DomainError("invalid", "Capture metadata is a mapping or KEY=VALUE pairs")
+        out = {}
+        for key, value in pairs:
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", key):
+                raise DomainError("invalid", "A capture metadata key is 1 to 64 letters, digits, _ . or -")
+            if key in out:
+                raise DomainError("invalid", "A capture metadata key is given once", [f"repeated key: {key}"])
+            text = isinstance(value, str) and 1 <= len(value) <= 2000
+            number = isinstance(value, (int, float)) and math.isfinite(value)
+            if not (text or number):  # bool is an int
+                raise DomainError(
+                    "invalid", "A capture metadata value is text of 1 to 2,000 characters, a number or a boolean",
+                    [f"key: {key}"],
+                )
+            out[key] = value
+        if len(out) > 50:
+            raise DomainError("invalid", "A capture carries at most 50 metadata keys")
+        return dict(sorted(out.items()))
+
     def intake(
         self,
         title,
@@ -2512,9 +2553,14 @@ class Tasks:
         active=False,
         bank=False,
         recheck_after=None,
+        meta=None,
         op=None,
     ):
         """Capture a feature, bug, performance idea, pitch or research item into a product's triage queue.
+
+        ``meta`` is structured provenance from the capturing adapter (channel, received_at,
+        original path, hashes): a flat mapping of named scalars, kept with the capture and
+        returned by ``show``. See ``capture_meta`` for the limits. It is not searched.
 
         By default, items land parked in the project's ``triage`` stage (or parked when the project
         has no triage stage) so collecting ideas and bugs never clutters Today or ``ready``. Pass
@@ -2581,6 +2627,8 @@ class Tasks:
             # Kept whatever fields the project declares, so the capture can be found by it:
             # a SYSTEM:KIND:ID source reads in place of the ID (decision A33).
             record["source"] = source
+        if provenance := self.capture_meta(meta):
+            record["meta"] = provenance
         payload["metadata"] = {views.INTAKE: record}
         return self.engine.execute(
             *self._ws, self._op_id(op), "create", payload, expected_version=0, **self._who

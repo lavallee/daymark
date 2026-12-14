@@ -832,8 +832,11 @@ def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
         if state.get("cycle"):
             out.append(_cycle_line(item["id"], state["cycle"]))
     out.extend(source_text(ref) for ref in item["source_refs"])
-    if captured := (item.get("metadata") or {}).get("daymark.intake", {}).get("source"):
-        out.append(_single_line(f"captured from {captured}"))
+    intake = (item.get("metadata") or {}).get("daymark.intake") or {}
+    if intake.get("source"):
+        out.append(_single_line(f"captured from {intake['source']}"))
+    if intake.get("meta"):
+        out.append(_single_line("capture: " + ", ".join(f"{k}={v}" for k, v in intake["meta"].items())))
     if item["description"]:
         out.append(item["description"])
     for key, label in (
@@ -1583,7 +1586,7 @@ Projects (as plain or as structured as the work needs)
   daymark move ID [--stage S] [--after X|--before X|--first|--last]
       a stage sets the status; done, cancel and reopen move the card too
   daymark project add|set|stages|types|fields|config|presets   shape a project (presets: simple, kanban, milestones, epics, event, product)
-  daymark intake "T" --project P [--type feature|bug|perf|pitch|research] [--impact low|medium|high|critical] [--area A] [--source S]   park in triage out of Today
+  daymark intake "T" --project P [--type feature|bug|perf|pitch|research] [--impact low|medium|high|critical] [--area A] [--source S] [--meta KEY=VALUE]   park in triage out of Today
   daymark triage [--project P]   list captures awaiting triage, oldest first; never writes
   daymark triage ID --accept [--stage S] [--horizon now|next|later] [--appetite small|medium|big] | --icebox | --dismiss | --duplicate-of OTHER
   daymark bank ID [--recheck-after D] [--about REF]   park low-priority work out of every view; resume ID un-banks (no timer)

@@ -598,7 +598,9 @@ def _simple_commands(sub) -> None:
     intake.add_argument("--appetite", choices=("small", "medium", "big"))
     intake.add_argument("--horizon", choices=("now", "next", "later", "icebox"))
     intake.add_argument("--area", metavar="NAME")
-    intake.add_argument("--source", metavar="TEXT")
+    intake.add_argument("--source", metavar="TEXT", help="Where it came from; SYSTEM:KIND:ID reads in place of the ID")
+    intake.add_argument("--meta", action="append", metavar="KEY=VALUE",
+                        help="Structured provenance kept with the capture (repeatable): channel, received_at, sha256")
     intake.add_argument("--priority", type=int, choices=(0, 1, 2, 3, 4), default=0)
     intake.add_argument("-d", "--description")
     intake.add_argument("--active", action="store_true", help="Place directly in ready/open instead of parked triage")
@@ -1234,6 +1236,7 @@ def _simple(args, engine) -> int:
             active=args.active,
             bank=args.bank,
             recheck_after=args.recheck_after,
+            meta=args.meta,
             op=op,
         ))
     elif name == "triage" and args.id is None:

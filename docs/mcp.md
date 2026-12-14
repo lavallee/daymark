@@ -171,6 +171,7 @@ configured separately.
 | `daymark_act` | `{"action":"release","id":"ID","text":"First sample checked. Compare the second next.","expected_version":2,"op":"handoff-readings-01"}` | Return unfinished work reviewed at version 2. Use the task's actual version. The same guard applies to `done`. |
 | `daymark_view` | `{"view":"show","id":"ID"}` | Read the handoff note and current task state. |
 | `daymark_remember` | `{"text":"Readings use metric units","op":"remember-units-01"}` | Keep a fact across sessions. A task-specific update belongs in a note. |
+| `daymark_act` | `{"action":"intake","text":"Sample idea","project":"P","source":"chat:70:5","set":["channel=chat","received_at=2030-05-01T09:30:00Z"],"op":"capture-chat-70-5"}` | Capture into a project's triage queue. `source` reads in place of the ID later; `set` is provenance kept with the capture (`KEY=VALUE` pairs). Repeat the same call with the same `op` after a lost reply. |
 
 Every write accepts `op`. Generate a distinct operation ID for each new
 intent. Reuse that ID on the *same* request after a timeout, disconnection or

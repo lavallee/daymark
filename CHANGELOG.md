@@ -33,6 +33,12 @@ Captured work must be findable.
   that matches more than one item fails with `conflict` and the matching IDs.
   MCP `intake` accepts `source`. Known limit: a capture made by an earlier
   release on a project without a `source` field never stored its source.
+- Add structured provenance to `intake`: repeatable `--meta KEY=VALUE`
+  (`Tasks.intake(meta={...})`, MCP `intake` with `set: ["KEY=VALUE"]`), so a
+  capture adapter no longer appends a footer to the description. It is kept
+  at `metadata["daymark.intake"].meta`, returned by `show --json`, shown by
+  `show`, preserved by notes, edits and triage, and idempotent under replay
+  with the same `--op` (decision A34). No stored-schema change.
 
 ## [0.13.0] — 2026-12-13
 
