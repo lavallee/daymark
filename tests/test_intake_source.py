@@ -47,7 +47,7 @@ def test_the_source_is_kept_on_a_project_with_no_source_field():
         assert [x["source"] for x in tasks.roadmap("bare")["triage"]] == [SOURCE]
         assert [x["source"] for x in tasks.triage_queue()] == [SOURCE, "chat:70:6"]
         with pytest.raises(DomainError) as error:
-            tasks.intake("Too long", "bare", source="x" * 701)
+            tasks.intake("Too long", "bare", source="x" * 10_001)
         assert error.value.code == "invalid"
 
 

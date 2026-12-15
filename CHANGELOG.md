@@ -43,9 +43,11 @@ Captured work must be findable.
   owner of a kernel source reference always wins over a label. An intake
   source matches live tasks only (not archived or cancelled); when it matches
   more than one, the read fails with `conflict` and the matching IDs.
-  `intake` trims the source, refuses a blank one, and refuses a
-  `system:kind:id` source whose parts no read could resolve (a missing part,
-  system or kind over 100 characters, ID over 500). MCP `intake` accepts
+  `intake` trims the source and refuses only a blank one or one over 10,000
+  characters (the limit a text field value already had). It never refuses a
+  source for its shape: text that is not a valid `system:kind:id` reference
+  (a URL, a part over the reference limits) is kept as a label, shown but not
+  addressable. MCP `intake` accepts
   `source`. Known limit: a capture made by an earlier release on a project
   without a `source` field never stored its source.
 - Add structured provenance to `intake`: repeatable `--meta KEY=VALUE`
@@ -59,7 +61,8 @@ Captured work must be findable.
 - `triage ID` builds its write from the read it is versioned against: a
   replay with the same `--op` returns the first result for accept, dismiss,
   `--stage`, `--bank` and `--icebox`, and a concurrent metadata change is
-  never overwritten. A disposition that carries a note (`--note`,
+  never overwritten. A capture record that is not an object (any writer can
+  replace it) reads as no record instead of failing the views. A disposition that carries a note (`--note`,
   `--duplicate-of`) still conflicts on replay, as in 0.13.0.
 - Known cost: the awaiting-triage count reads parked tasks on every `prime`
   and `agenda`. On a synthetic 20,000-task database (2,000 captures, 3,000
@@ -68,7 +71,11 @@ Captured work must be findable.
 - An `intake` operation recorded by 0.13.0 or earlier replays after the
   upgrade: retrying a pending capture with its operation ID and the same
   arguments returns the first capture. A retry that adds `--meta`, or changes
-  anything else, is a different request and conflicts.
+  anything else that 0.13.0 sent, is a different request and conflicts. One
+  exception: on a project with no `source` field 0.13.0 dropped the source
+  from the request, so a retry of such an operation with a different, added
+  or removed `--source` returns the first capture, without recording the
+  source.
 
 ## [0.13.0] — 2026-12-13
 

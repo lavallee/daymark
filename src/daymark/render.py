@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from .coordination import inbox_question_key, open_question
 from .models import DomainError, Entity, Temporal, day_offset, normalize_now
 from .outbox import DETAIL_FIELDS
-from .views import LIST_FIELDS, claim_holder, why
+from .views import LIST_FIELDS, claim_holder, intake_record, why
 
 _DEFAULTS = Entity(id="x", workspace="x", kind="task").model_dump(mode="json")
 _ALWAYS = ("id", "kind", "title", "status", "version")
@@ -832,10 +832,10 @@ def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
         if state.get("cycle"):
             out.append(_cycle_line(item["id"], state["cycle"]))
     out.extend(source_text(ref) for ref in item["source_refs"])
-    intake = (item.get("metadata") or {}).get("daymark.intake") or {}
-    if intake.get("source"):
+    intake = intake_record(item)
+    if isinstance(intake.get("source"), str) and intake["source"]:
         out.append(_single_line(f"captured from {intake['source']}"))
-    if intake.get("meta"):
+    if isinstance(intake.get("meta"), dict) and intake["meta"]:
         out.append(_single_line("capture: " + ", ".join(f"{k}={v}" for k, v in intake["meta"].items())))
     if item["description"]:
         out.append(item["description"])

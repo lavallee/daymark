@@ -2499,27 +2499,18 @@ class Tasks:
 
     @staticmethod
     def capture_source_text(source):
-        """An intake source as it is stored: trimmed, 1 to 700 characters, or None when not given.
+        """An intake source as it is stored: trimmed, 1 to 10,000 characters, or None when not given.
 
-        Text written ``SYSTEM:KIND:ID`` is an address a read resolves, so it must be one a read
-        can resolve: each part present, system and kind at most 100 characters, the ID at most 500.
-        Any other text is a label and is kept as written.
+        A capture must not be lost over the shape of its source, so the text is never refused for
+        looking like an address: text that parses as ``SYSTEM:KIND:ID`` is one a read resolves
+        (decision A33), and any other text, a URL included, is a label kept as written. The length
+        limit is the one a text field value has always had.
         """
         if source is None:
             return None
         text = source.strip() if isinstance(source, str) else ""
-        if not 1 <= len(text) <= 700:
-            raise DomainError("invalid", "An intake source is 1 to 700 characters of text, not blank")
-        if text.count(":") >= 2:
-            try:
-                SourceRef.parse_ref(text)
-            except DomainError:
-                raise DomainError(
-                    "invalid",
-                    "A source written SYSTEM:KIND:ID needs every part, with system and kind of at most "
-                    "100 characters and an ID of at most 500",
-                    ["Shorten the part, or use a label with fewer than two colons."],
-                ) from None
+        if not 1 <= len(text) <= 10_000:
+            raise DomainError("invalid", "An intake source is 1 to 10,000 characters of text, not blank")
         return text
 
     @staticmethod

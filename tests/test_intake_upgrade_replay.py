@@ -62,6 +62,24 @@ def test_a_product_capture_with_its_source_value_replays():
             tasks.intake("Sample zoom bug", "widget", type="bug", source="chat:70:7", op="cap-w")
 
 
+@pytest.mark.parametrize("source", [
+    "https://chat.example.test/workspace/aaaaaaaaaaaaaaaa/thread/bbbbbbbbbbbbbbbbbbbb/message/cccccccccccccccccccc"
+    + "?received=2030-05-01T09:30:00Z",
+    "a:b:" + "x" * 600,
+])
+def test_an_earlier_capture_whose_source_is_not_an_address_replays(source):
+    with closing(Store(":memory:")) as store:
+        tasks = workspace(store)
+        bare = earlier_capture(store, "u1", "Sample from a deep link")
+        wide = earlier_capture(store, "u2", "Sample from a deep link", "widget", stage="triage",
+                               type="feature", values={"source": source})
+        head = store.head("default")
+        for op, project, first in (("u1", "bare", bare), ("u2", "widget", wide)):
+            again = tasks.intake("Sample from a deep link", project, source=source, op=op)
+            assert (again["id"], again["version"]) == (first["id"], 1)
+        assert store.head("default") == head
+
+
 def test_the_fallback_never_writes_and_a_new_operation_is_a_new_capture():
     with closing(Store(":memory:")) as store:
         tasks = workspace(store)

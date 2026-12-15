@@ -715,10 +715,20 @@ def awaiting_triage(item, created_parked=False) -> bool:
     return bool(created_parked) if flag is None else flag
 
 
+def intake_record(item) -> dict:
+    """The capture record ``intake`` wrote, or an empty one.
+
+    The record is ordinary metadata that any writer can replace, so every reader takes it
+    through here: anything that is not an object says nothing, and must not break a view.
+    """
+    metadata = item.get("metadata")
+    record = metadata.get(INTAKE) if isinstance(metadata, dict) else None
+    return record if isinstance(record, dict) else {}
+
+
 def triage_flag(item):
     """What the intake record says: True while undecided, False once decided or never queued, None when it says nothing."""
-    record = (item.get("metadata") or {}).get(INTAKE)
-    flag = record.get("untriaged") if isinstance(record, dict) else None
+    flag = intake_record(item).get("untriaged")
     return flag if isinstance(flag, bool) else None
 
 
@@ -852,8 +862,10 @@ def capture_source(item):
     ``intake`` keeps the text in its record. A capture from 0.13.0 or earlier has it
     only as the project's ``source`` field value, when the project declared one.
     """
-    record = (item.get("metadata") or {}).get(INTAKE) or {}
-    return record.get("source") or (item.get("values") or {}).get("source") or None
+    for found in (intake_record(item).get("source"), (item.get("values") or {}).get("source")):
+        if isinstance(found, str) and found:
+            return found
+    return None
 
 
 def capture_owners(store, workspace, text) -> list[str]:

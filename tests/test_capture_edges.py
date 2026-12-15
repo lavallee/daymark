@@ -7,7 +7,7 @@ from contextlib import closing
 import pytest
 from fastapi.testclient import TestClient
 
-from daymark import DomainError, Store, Tasks, cli, views
+from daymark import DomainError, Store, Tasks, cli, render, views
 from daymark.api import create_app
 
 
@@ -47,21 +47,63 @@ def test_a_source_is_trimmed_and_a_blank_one_is_refused():
         assert len(tasks.triage_queue()) == 2
 
 
+DEEP_LINK = (
+    "https://chat.example.test/workspace/aaaaaaaaaaaaaaaa/thread/bbbbbbbbbbbbbbbbbbbb"
+    "/message/cccccccccccccccccccc?received=2030-05-01T09:30:00Z"
+)
+
+
 @pytest.mark.parametrize("source", [
+    DEEP_LINK,
+    "a:b:" + "x" * 600,          # ID over 500
     "s" * 101 + ":kind:1",       # system over 100
     "sys:" + "k" * 101 + ":1",   # kind over 100
-    "sys:kind:" + "i" * 501,     # ID over 500
     "sys::1",                    # a missing part
     ":kind:1",
     "sys:kind:",
+    "y" * 10_000,
 ])
-def test_a_source_shaped_like_an_address_must_be_resolvable(source):
+@pytest.mark.parametrize("preset", [None, "product"])
+def test_a_source_that_is_not_an_address_is_kept_as_a_label_never_refused(source, preset):
+    # 0.13.0 took every one of these; refusing them lost the capture.
+    with closing(Store(":memory:")) as store:
+        tasks = Tasks(store, actor="sam")
+        tasks.project("P", id="p", **({"preset": preset} if preset else {}))
+        made = tasks.intake("Sample from a deep link", "p", source=source, op="u1")
+        assert made["metadata"][views.INTAKE]["source"] == source
+        assert [x["id"] for x in tasks.triage_queue()] == [made["id"]]
+        assert ("captured from " + source in render.show_text(tasks.show(made["id"]))) or len(source) > 200
+        with pytest.raises(DomainError) as error:
+            tasks.show(source)
+        assert error.value.code == "not_found"
+        again = tasks.intake("Sample from a deep link", "p", source=source, op="u1")
+        assert (again["id"], again["version"]) == (made["id"], 1)
+
+
+def test_only_a_source_over_the_text_value_limit_is_too_long():
     with closing(Store(":memory:")) as store:
         tasks = bare(store)
         with pytest.raises(DomainError) as error:
-            tasks.intake("Sample", "bare", source=source)
-        assert error.value.code == "invalid" and "SYSTEM:KIND:ID" in str(error.value)
-        assert tasks.triage_queue() == []
+            tasks.intake("Sample", "bare", source="y" * 10_001)
+        assert error.value.code == "invalid" and tasks.triage_queue() == []
+
+
+@pytest.mark.parametrize("record", ["junk", 7, ["a"], None, {"source": {"a": 1}, "meta": "junk", "untriaged": "yes"}])
+def test_a_capture_record_that_is_not_what_intake_wrote_breaks_no_view(record):
+    with closing(Store(":memory:")) as store:
+        tasks = bare(store)
+        made = tasks.intake("Sample idea", "bare", source="chat:70:5", meta={"channel": "chat"})
+        other = tasks.intake("Sample other", "bare")
+        tasks.edit(made["id"], metadata={views.INTAKE: record})
+        # Created parked on no stage, so it still reads as a capture by its create event.
+        assert {x["id"] for x in tasks.triage_queue()} == {made["id"], other["id"]}
+        assert render.roadmap_text(tasks.roadmap("bare")) and tasks.plan("bare")
+        assert "Sample idea" in render.triage_queue_text(tasks.triage_queue())
+        assert tasks.agenda()["untriaged"] == 2
+        assert "Sample idea" in render.show_text(tasks.show(made["id"]))
+        done = tasks.triage(made["id"], dismiss=True)
+        assert done["status"] == "cancelled"
+        assert [x["id"] for x in tasks.triage_queue()] == [other["id"]]
 
 
 def test_an_address_at_the_limits_is_stored_and_resolves():

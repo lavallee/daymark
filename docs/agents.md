@@ -546,9 +546,10 @@ matches more than one item the read fails with `conflict` and lists the
 matching IDs; over HTTP the error carries no detail, and `triage` or
 `roadmap`, which print each source, tell them apart. Free text that is not
 `system:kind:id` stays a label: it is shown, and `find TEXT` reaches the item
-by its title. `intake` trims the source, refuses a blank one, and refuses a
-`system:kind:id` source that no read could resolve (a missing part, system or
-kind over 100 characters, ID over 500). No write verb takes a source in place
+by its title. `intake` trims the source and refuses only a blank one or one over
+10,000 characters; a source that is not a valid `system:kind:id` reference
+(a URL, a part over the reference limits) is never refused, only kept as a
+label. No write verb takes a source in place
 of an ID; resolve it with `show` first. A capture made by 0.13.0 or earlier on a project with no
 `source` field did not keep its source and can be found only by title.
 
