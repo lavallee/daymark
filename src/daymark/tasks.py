@@ -966,7 +966,9 @@ class Tasks:
         def build(current, retry):
             if not retry:
                 check(current)
-            return {"status": "parked", "bank": self._bank_record(current, retry, recheck_after=recheck_after, about=about)}
+            # Banking a capture decides it, as ``triage ID --bank`` does (decision A36).
+            return {"status": "parked", "bank": self._bank_record(current, retry, recheck_after=recheck_after, about=about),
+                    **self._capture_decided(current, retry)}
 
         if note:
             base = self._op_id(op)
@@ -2757,11 +2759,7 @@ class Tasks:
                 if current["kind"] != "task" or current["archived"] or current["status"] not in ("open", "waiting", "parked"):
                     raise DomainError("invalid", "Only a live task can be banked")
                 fields["status"] = "parked"
-                if retry:
-                    # The kernel stamps ``since``; the request never carried it.
-                    fields["bank"] = {k: v for k, v in retry["result"]["bank"].items() if k != "since"}
-                else:
-                    fields["bank"] = self._bank_record(current, None, recheck_after=recheck_after)
+                fields["bank"] = self._bank_record(current, retry, recheck_after=recheck_after)
             elif icebox:
                 if "icebox" in stage_ids:
                     fields["stage"] = "icebox"
@@ -2782,12 +2780,7 @@ class Tasks:
                 # A disposition is the decision. Record it on a capture, so one that stays parked on
                 # a project with no icebox stage leaves the triage queue (decision A32). A task that
                 # was never captured is left as it is.
-                metadata = current.get("metadata") or {}
-                flag = views.triage_flag(current)
-                if flag or (flag is None and self._legacy_capture(current, retry)):
-                    record = metadata.get(views.INTAKE)
-                    decided = {**(record if isinstance(record, dict) else {}), "untriaged": False}
-                    fields["metadata"] = {**metadata, views.INTAKE: decided}
+                fields.update(self._capture_decided(current, retry))
             if values != (current.get("values") or {}):
                 fields["values"] = values
             if milestone is not None:
@@ -2836,15 +2829,37 @@ class Tasks:
                 raise
             return "note"
 
-    def _legacy_capture(self, current, retry):
+    def _capture_decided(self, current, retry):
+        """The metadata change that records a decision on a capture awaiting one, or nothing.
+
+        Every verb that decides a capture writes this (``triage`` in each disposition, ``bank``),
+        so the capture stays out of the triage queue whatever happens to it next (decisions A32,
+        A36). A replay writes what the first attempt wrote, which its receipt shows: an operation
+        recorded before the verb kept this record is repeated without it.
+        """
+        flag = views.triage_flag(current)
+        if flag is False:
+            return {}
+        if retry:
+            decided = views.triage_flag(retry["result"]) is False
+        else:
+            decided = flag or self._legacy_capture(current)
+        if not decided:
+            return {}
+        metadata = current.get("metadata") or {}
+        record = metadata.get(views.INTAKE)
+        return {"metadata": {**metadata, views.INTAKE: {**(record if isinstance(record, dict) else {}), "untriaged": False}}}
+
+    def _legacy_capture(self, current):
         """Whether an unmarked task is a capture from an earlier release that still awaits triage.
 
         Such a capture has no intake record, so the view that defines awaiting triage is asked.
-        A replay repeats what the first attempt decided, which its receipt shows.
         """
-        if retry:
-            return views.triage_flag(retry["result"]) is False
-        if current.get("stage") or current["status"] != "parked" or current.get("bank") or not current.get("project_id"):
+        if current.get("stage"):
+            # In the project's triage stage it awaits triage whoever put it there, and it keeps
+            # no record of that once it leaves the stage, so the decision has to write one.
+            return views.awaiting_triage(current)
+        if current["status"] != "parked" or current.get("bank") or not current.get("project_id"):
             return False
         try:
             rows = self.engine.triage_queue(*self._ws, now=self._now, project=current["project_id"])
