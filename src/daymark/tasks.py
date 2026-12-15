@@ -2499,7 +2499,7 @@ class Tasks:
 
     @staticmethod
     def capture_source_text(source):
-        """An intake source as it is stored: trimmed, 1 to 10,000 characters, or None when not given.
+        """An intake source as it is stored: trimmed, up to 10,000 characters; None when not given or blank.
 
         A capture must not be lost over the shape of its source, so the text is never refused for
         looking like an address: text that parses as ``SYSTEM:KIND:ID`` is one a read resolves
@@ -2508,9 +2508,13 @@ class Tasks:
         """
         if source is None:
             return None
-        text = source.strip() if isinstance(source, str) else ""
-        if not 1 <= len(text) <= 10_000:
-            raise DomainError("invalid", "An intake source is 1 to 10,000 characters of text, not blank")
+        if not isinstance(source, str):
+            raise DomainError("invalid", "An intake source is text")
+        text = source.strip()
+        if not text:
+            return None  # an adapter with nothing to say: take the capture, record no source
+        if len(text) > 10_000:
+            raise DomainError("invalid", "An intake source is at most 10,000 characters of text")
         return text
 
     @staticmethod

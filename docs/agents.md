@@ -546,7 +546,7 @@ matches more than one item the read fails with `conflict` and lists the
 matching IDs; over HTTP the error carries no detail, and `triage` or
 `roadmap`, which print each source, tell them apart. Free text that is not
 `system:kind:id` stays a label: it is shown, and `find TEXT` reaches the item
-by its title. `intake` trims the source and refuses only a blank one or one over
+by its title. `intake` trims the source, takes a blank one as none, and refuses only one over
 10,000 characters; a source that is not a valid `system:kind:id` reference
 (a URL, a part over the reference limits) is never refused, only kept as a
 label. No write verb takes a source in place

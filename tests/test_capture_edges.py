@@ -32,7 +32,7 @@ def test_the_largest_exact_integer_is_kept():
         assert made["metadata"][views.INTAKE]["meta"] == {"ok": True, "size": 2**53 - 1}
 
 
-def test_a_source_is_trimmed_and_a_blank_one_is_refused():
+def test_a_source_is_trimmed_and_a_blank_one_is_taken_as_none():
     with closing(Store(":memory:")) as store:
         tasks = bare(store)
         made = tasks.intake("Sample", "bare", source="  chat:70:5\n")
@@ -40,11 +40,13 @@ def test_a_source_is_trimmed_and_a_blank_one_is_refused():
         assert tasks.show("chat:70:5")["entity"]["id"] == made["id"]
         label = tasks.intake("Sample call", "bare", source="  support call ")
         assert label["metadata"][views.INTAKE]["source"] == "support call"
-        for blank in ("", "   ", "\t\n", 7):
-            with pytest.raises(DomainError) as error:
-                tasks.intake("Sample", "bare", source=blank)
-            assert error.value.code == "invalid"
-        assert len(tasks.triage_queue()) == 2
+        for blank in ("", "   ", "\t\n"):  # nothing to say is not a reason to lose the capture
+            kept = tasks.intake("Sample", "bare", source=blank)
+            assert "source" not in kept["metadata"][views.INTAKE]
+        with pytest.raises(DomainError) as error:
+            tasks.intake("Sample", "bare", source=7)
+        assert error.value.code == "invalid"
+        assert len(tasks.triage_queue()) == 5
 
 
 DEEP_LINK = (

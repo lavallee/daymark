@@ -43,7 +43,7 @@ Captured work must be findable.
   owner of a kernel source reference always wins over a label. An intake
   source matches live tasks only (not archived or cancelled); when it matches
   more than one, the read fails with `conflict` and the matching IDs.
-  `intake` trims the source and refuses only a blank one or one over 10,000
+  `intake` trims the source, takes a blank one as none, and refuses only one over 10,000
   characters (the limit a text field value already had). It never refuses a
   source for its shape: text that is not a valid `system:kind:id` reference
   (a URL, a part over the reference limits) is kept as a label, shown but not
