@@ -14,12 +14,19 @@ Captured work must be findable.
   items under Triage and `plan P` lists stage-less ones apart as `untriaged`.
   Captures written by earlier releases are recognised from their create event.
   Banked captures stay out, and a task shelved with `park` is not counted.
-  `intake` records `metadata["daymark.intake"]`; a `triage` disposition clears
-  its `untriaged` flag, so `triage ID --icebox` on a project with no icebox
-  stage now records the decision where it was refused as nothing to update.
+  `intake` records `metadata["daymark.intake"]`; a `triage` disposition on a
+  capture sets its `untriaged` flag to false. So `triage ID --icebox` on a project
+  with no icebox stage, which already succeeded and left the task parked, now
+  also takes the capture out of the queue. A task that was never captured
+  gets the results it had before and no intake record. The create event counts
+  only when it wrote the task parked on no stage or in `triage`; a generic
+  `create` of such a task is counted too. A capture accepted under an earlier
+  release and later parked again returns to the queue until `triage` decides
+  it. The marker is ordinary metadata that any workspace writer can change.
 - Add `daymark triage [--project P] [--json]`: with no ID it lists the
   captures awaiting triage, oldest first, with id, title, project, type,
-  source and age. It never writes and never creates a database. The same read
+  source and age. It changes no record and never creates a database (as with
+  any read, a database from an older schema is upgraded in place). The same read
   is `Tasks.triage_queue()`, MCP `daymark_view` `view="triage"` and
   `GET /v1/triage`. `daymark triage ID ...` is unchanged.
 - Fix `daymark show telegram:70:5` returning `not_found` for a capture taken
@@ -29,16 +36,32 @@ Captured work must be findable.
   field. `intake` now keeps the source on every capture, and a source of the
   form `system:kind:id` resolves in `show` (all forms, as `--source` or in
   place of the ID), `find --source`, MCP `show` and `GET /v1/source`
-  (decision A33). An ID always wins over a source of the same text; a source
-  that matches more than one item fails with `conflict` and the matching IDs.
-  MCP `intake` accepts `source`. Known limit: a capture made by an earlier
-  release on a project without a `source` field never stored its source.
+  (decision A33). An ID always wins over a source of the same text, and the
+  owner of a kernel source reference always wins over a label. An intake
+  source matches live tasks only (not archived or cancelled); when it matches
+  more than one, the read fails with `conflict` and the matching IDs.
+  `intake` trims the source, refuses a blank one, and refuses a
+  `system:kind:id` source whose parts no read could resolve (a missing part,
+  system or kind over 100 characters, ID over 500). MCP `intake` accepts
+  `source`. Known limit: a capture made by an earlier release on a project
+  without a `source` field never stored its source.
 - Add structured provenance to `intake`: repeatable `--meta KEY=VALUE`
   (`Tasks.intake(meta={...})`, MCP `intake` with `set: ["KEY=VALUE"]`), so a
   capture adapter no longer appends a footer to the description. It is kept
   at `metadata["daymark.intake"].meta`, returned by `show --json`, shown by
   `show`, preserved by notes, edits and triage, and idempotent under replay
-  with the same `--op` (decision A34). No stored-schema change.
+  with the same `--op` (decision A34). No stored-schema change. It is a
+  record of what the adapter said, not evidence: like all metadata, any
+  workspace writer can change it.
+- `triage ID` builds its write from the read it is versioned against: a
+  replay with the same `--op` returns the first result for accept, dismiss,
+  `--stage`, `--bank` and `--icebox`, and a concurrent metadata change is
+  never overwritten. A disposition that carries a note (`--note`,
+  `--duplicate-of`) still conflicts on replay, as in 0.13.0.
+- An `intake` operation recorded by 0.13.0 or earlier replays after the
+  upgrade: retrying a pending capture with its operation ID and the same
+  arguments returns the first capture. A retry that adds `--meta`, or changes
+  anything else, is a different request and conflicts.
 
 ## [0.13.0] — 2026-12-13
 

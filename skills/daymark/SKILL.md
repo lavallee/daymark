@@ -119,14 +119,16 @@ and is still awaiting triage: `agenda` and `prime` show an `untriaged` count
 and `roadmap P` lists it under Triage, so a capture is never invisible.
 `daymark triage [--project P]` with no ID lists everything awaiting triage,
 oldest first, with project, type, source and age (MCP `daymark_view` with
-`view: "triage"`); it never writes. An `intake --source system:kind:id` reads
+`view: "triage"`); it changes no record. An `intake --source system:kind:id` reads
 in place of the ID (`daymark show telegram:70:5`, or `show --source`); an ID
-always wins, and a source that matches more than one item fails with the
-matching IDs instead of picking one. A capture adapter passes provenance as
+always wins, a source reference from `add --source` wins over an intake
+source, and an intake source that matches more than one live item fails
+with the matching IDs instead of picking one. A capture adapter passes provenance as
 repeatable `--meta KEY=VALUE` (channel, received_at, original_path, sha256;
 MCP `set: ["KEY=VALUE"]`, Python `meta={...}`), not as a footer in the
 description; `show --json` returns it under `metadata["daymark.intake"].meta`,
-and a replay with the same `--op` is safe. Manage the roadmap with `daymark roadmap P` (MCP `daymark_view` with
+and a replay with the same `--op` is safe. Treat it as what the adapter
+reported: any workspace writer can change metadata. Manage the roadmap with `daymark roadmap P` (MCP `daymark_view` with
 `view: "roadmap"`, `id: P`) and `daymark triage ID --accept|--stage S|--icebox|--dismiss|--duplicate-of OTHER [--horizon now|next|later] [--appetite small|medium|big] [--milestone M] [--parent INIT]`.
 
 Low-priority work that holds nothing up lives in the bank: `daymark bank ID
