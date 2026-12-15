@@ -2666,8 +2666,9 @@ class Tasks:
             # recorded by 0.13.0 or earlier was requested without the intake record, and with the
             # source exactly as given; an adapter retrying it must get its first capture back.
             earlier = {k: v for k, v in payload.items() if k != "metadata"}
-            if given_source is not None and "source" in (earlier.get("values") or {}):
-                earlier["values"] = {**earlier["values"], "source": given_source}
+            if given_source is not None and "source" in field_ids:
+                # as given, untrimmed and blank included: that is the request 0.13.0 recorded
+                earlier["values"] = {**(earlier.get("values") or {}), "source": given_source}
             from .errors import ClientError
 
             try:

@@ -103,3 +103,17 @@ def test_an_earlier_capture_replays_over_http():
             with pytest.raises((DomainError, ClientError)):
                 remote.intake("Another idea", "bare", op="cap-old")
         assert len(Tasks(store).triage_queue()) == 1
+
+
+def test_an_earlier_capture_with_a_blank_source_replays_on_both_project_kinds():
+    """0.13.0 kept a blank ``--source`` as the field value where the project had the field."""
+    with closing(Store(":memory:")) as store:
+        tasks = workspace(store)
+        for blank in ("", " "):
+            on_product = earlier_capture(store, f"p{blank!r}", project="widget", stage="triage", type="bug",
+                                         values={"source": blank})
+            on_bare = earlier_capture(store, f"b{blank!r}")
+            head = store.head("default")
+            assert tasks.intake("Sample idea", "widget", type="bug", source=blank, op=f"p{blank!r}")["id"] == on_product["id"]
+            assert tasks.intake("Sample idea", "bare", source=blank, op=f"b{blank!r}")["id"] == on_bare["id"]
+            assert store.head("default") == head
