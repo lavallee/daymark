@@ -54,7 +54,7 @@ layer is organised around them:
 
 | Kind | Examples in practice | Built in today |
 |---|---|---|
-| rank | urgency scores, "eat the frog", an assistant's batching of decisions | `decisions-first`, `frontier-first` |
+| rank | urgency scores, "eat the frog", an assistant's batching of decisions, handoff priority | `decisions-first`, `frontier-first`, `handoff-first`, `pressure` |
 | limit | work-in-progress limits, six tasks a day, capacity checks | `shortlist`, `overbooked`, `time-fit` |
 | hygiene | weekly review, staleness warnings, a missing next action | `stale`, `first-step`, `project-review` |
 | follow-through | waiting-for lists, nudges | `waiting-check` |

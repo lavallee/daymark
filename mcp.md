@@ -18,9 +18,9 @@ retain their timezone. The current service takes `day_zone` on
 
 ## Connect two agents in five minutes
 
-This walkthrough uses Daymark 0.10.0. Install it from the tag or start in
+This walkthrough uses Daymark 0.14.0. Install it from the tag or start in
 the checkout or unpacked source archive containing this guide. The steps
-below expect `daymark --version` to report `0.10.0`.
+below expect `daymark --version` to report `0.14.0`.
 
 ```sh
 uv sync
@@ -171,6 +171,7 @@ configured separately.
 | `daymark_act` | `{"action":"release","id":"ID","text":"First sample checked. Compare the second next.","expected_version":2,"op":"handoff-readings-01"}` | Return unfinished work reviewed at version 2. Use the task's actual version. The same guard applies to `done`. |
 | `daymark_view` | `{"view":"show","id":"ID"}` | Read the handoff note and current task state. |
 | `daymark_remember` | `{"text":"Readings use metric units","op":"remember-units-01"}` | Keep a fact across sessions. A task-specific update belongs in a note. |
+| `daymark_act` | `{"action":"intake","text":"Sample idea","project":"P","source":"chat:70:5","set":["channel=chat","received_at=2030-05-01T09:30:00Z"],"op":"capture-chat-70-5"}` | Capture into a project's triage queue. `source` reads in place of the ID later; `set` is provenance kept with the capture (`KEY=VALUE` pairs). Repeat the same call with the same `op` after a lost reply. |
 
 Every write accepts `op`. Generate a distinct operation ID for each new
 intent. Reuse that ID on the *same* request after a timeout, disconnection or
@@ -241,10 +242,12 @@ Clients using the 2024-11-05 or 2025-03-26 revision receive the JSON in `content
 | What changed since the person approved version 1? | `{"view":"show","id":"sample","since_version":1,"json":true}` |
 | What did the last worker record? | `{"view":"show","id":"sample","brief":true,"json":true}` |
 | Which task came from this external reference? | `{"view":"show","source":"samples:sheet:Q-41","brief":true,"json":true}` |
+| Which capture came from this message? | The same call: an `intake` `source` of the form `system:kind:id` resolves like a source reference, also when passed as `id`. More than one match is a `conflict` that lists the IDs. |
 | Can I read the whole note? | `{"view":"show","id":"sample","note":"NOTE_ID","json":true}` |
 | Which goal conditions can move in this scope? | `{"view":"explore","scope":"workshop","json":true}` |
 | How do I record a reply to a wait I reviewed? | Call `daymark_act` with `action:"resume"`, the task ID, and the `expected_version` and `review_token` from that review. A changed wait returns a conflict. `wait` accepts the same guards. |
 | Which tasks await acceptance? | `{"view":"find","status":"proposed","json":true}` |
+| Which captures has nobody decided on? | `{"view":"triage","json":true}` (optional `project`, `scope`); oldest first with `age_days`. `agenda` and `prime` report the same number as `untriaged`. |
 | Where is the saved fact? | `{"view":"find","kind":"memory","text":"metric","limit":5,"json":true}` |
 | Which tasks changed after my cursor? | `{"view":"activity","after":10,"limit":5,"json":true}` |
 
@@ -421,3 +424,17 @@ or `forecast:"done"` to the show view with the exact ID or source. Its result
 names the successor and its dates or explains why a new round would not be
 created. Read it again before acting if time or related records have changed.
 [Recurring-work trials](research/recurring-work.md)
+
+## Project handoff and steering
+
+Call `daymark_view` with `{"view":"handoff","project":"PROJECT","by":"ACTOR","json":true}`
+(also available on `--read-only` connections; omit `project` for the whole
+workspace or pass `after` to flag changes after a cursor). The response puts
+changed steering instructions ahead of routine work in `action_required`,
+lists unanswered questions, instructions and proposals under `unanswered`,
+distinguishes `seen` from `answered`/`picked_up`, and includes `write_guards`
+(`expected_version`, `review_token`, `question_key`). Use `daymark_view` with
+`{"view":"advise","set":["handoff-first"]}` to rank ready tasks by handoff
+urgency first. Guard replies and pickups on existing verbs with
+`expected_version` on `daymark_act` (`note`, `claim`, `release`, `done`,
+`wait`, `resume`) and `question_key` on `answer`. [Handoff and steering](handoff-steering.md)

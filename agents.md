@@ -3,7 +3,7 @@
 Daymark is where an agent keeps a person's tasks, plans and deadlines between
 sessions. This page is the whole everyday surface. All examples are synthetic.
 
-Check `daymark --version`. This guide accompanies `0.10.0`.
+Check `daymark --version`. This guide accompanies `0.14.0`.
 For the previous tagged CLI, use the [0.5.0 agent guide](https://github.com/lavallee/daymark/blob/v0.5.0/docs/agents.md).
 
 For a first integration, start with the session and reading sections below.
@@ -206,8 +206,8 @@ daymark propose "Check the smoke alarms" --plan +2w --source mail:message:42
 | Command | Effect |
 | --- | --- |
 | `focus ID [--rank N]` / `unfocus ID` | Put a task on, or take it off, the person's own short list. Focus is their ordering, set at their request. It is not a date or a priority, and finishing a task clears it. |
-| `claim ID [--minutes N]` / `release ID [--note TEXT]` | Take or give back a task. A claim lapses on its own (default 60 minutes), so a crashed session cannot hold work forever. |
-| `note ID "text"` | Append a progress note with your actor name and the time. Notes cannot be rewritten. |
+| `claim ID [--minutes N] [--if-version N]` / `release ID [--note TEXT] [--if-version N]` | Take or give back a task. Pass `--if-version` to refuse if steering or state changed since your read. A claim lapses on its own (default 60 minutes). |
+| `note ID "text" [--if-version N]` | Append a progress note with your actor name and the time. Notes cannot be rewritten. Pass `--if-version` to guard against concurrent steering changes. |
 | `done ID [--note T] [--actual-minutes N]` | Complete, optionally recording actual duration beside the estimate. A repeating task creates its next round when the rule supplies one. Its event in `activity` gives the actual ID, including when a usual round name was already in use. |
 | `park ID [--note T]` / `nudge ID [--next D] [--note T]` | Shelve an open or waiting task (`status=parked`; restore with `resume`), or record a follow-up nudge (`nudge_count`, `next_nudge`) on a waiting task. |
 | `day [DATE] [--capacity MIN] [--task ID ...]` | Show or update a day record (`day-YYYY-MM-DD`) holding daily capacity, planned tasks, computed planned/actual minutes, and daily notes. |
@@ -215,14 +215,22 @@ daymark propose "Check the smoke alarms" --plan +2w --source mail:message:42
 | `prepare ANCHOR_ID --step "Title:Nd" ...` | Generate backward-dated preparation tasks as `proposed` items anchored to a dated task or milestone. |
 | `overlay set ID [--plan D] [--focus N]` / `overlay list` / `overlay clear ID` | Keep a private per-actor planning overlay over a shared task without altering shared dates or focus. |
 | `project share P --actor WHO --role owner\|editor\|viewer` / `sync pull\|push` | Set optional per-project member roles, or export/apply conflict-aware incremental sync bundles across machines. |
-| `intake "T" --project P [--type feature\|bug\|perf\|pitch\|research] [--impact ...] [--area A] [--source S]` | Capture a product feature, bug, performance idea, pitch, or research item straight into the project's parked `triage` stage without cluttering `ready` or `Today`. |
+| `intake "T" --project P [--type feature\|bug\|perf\|pitch\|research] [--impact ...] [--area A] [--source S] [--meta KEY=VALUE ...]` | Capture a product feature, bug, performance idea, pitch, or research item straight into the project's parked `triage` stage without cluttering `ready` or `Today`. `--source S` is kept on the capture on any project and, as `system:kind:id`, reads in place of its ID. `--meta KEY=VALUE` (repeatable) keeps structured provenance with the capture instead of a footer in the description: for example `channel`, `received_at`, `original_path`, `sha256`, `attachment.1.sha256`. It is stored at `metadata["daymark.intake"].meta`, returned by `show --json` and shown by `show`, kept through notes, edits and triage, and not searched. Keys are 1 to 64 letters, digits, `_`, `.` or `-`; values are text of 1 to 2,000 characters (the Python `meta=` mapping also takes booleans and finite numbers, integers within 2^53 - 1); at most 50 keys; a repeated key is refused. A replay with the same `--op` and the same pairs returns the first capture; the same `--op` with different pairs is a `conflict`. MCP `intake` takes the pairs as `set: ["KEY=VALUE"]`. A project with no `triage` stage takes the capture parked on no stage. Either way it is awaiting triage until a `triage` disposition: `agenda` and `prime` report an `untriaged` count (one line, never in `ready`), `triage` with no ID and `roadmap P` list it, and `plan P` lists it apart as `untriaged`. A task a person shelved with `park` is not a capture and is not counted; a banked capture stays out. The marker and the provenance are ordinary `metadata`: any workspace writer can change them, so they record what was said and are not tamper-evident. A retry of a capture recorded by 0.13.0 or earlier, with its operation ID and the same arguments, returns that capture. |
+| `triage [--project P]` | List the captures awaiting triage, oldest first: id, title, project, type, source and age in days (`--json` rows carry `id`, `title`, `project_id`, `type`, `source`, `stage`, `version`, `created_at`, `age_days`). It is a read: it changes no record and never creates a database. Like every read, opening a database stored by an older schema upgrades that file in place. MCP: `daymark_view` with `view: "triage"` and optional `project`, `scope`; HTTP: `GET /v1/triage`; Python: `Tasks.triage_queue(project=None, scope=None)`. The count matches the `untriaged` count in `agenda` and `prime`. |
 | `triage ID --accept [--stage S] [--horizon now\|next\|later] [--appetite small\|medium\|big] \| --icebox \| --dismiss \| --duplicate-of OTHER` | Disposition a triaged item into the roadmap/backlog, active cycle, icebox, or drop/duplicate with a note. |
-| `roadmap P` | Product roadmap view: triage queue, Now/Next/Later/Icebox/Shipped horizons, initiatives, releases, and health counts. |
+| `bank ID [--recheck-after D] [--about REF ...] [--note T]` / `intake ... --bank` / `triage ID --bank` | Bank a task: parked with a distinct `bank` record, so it is out of `ready`, `agenda`, `inbox`, `whose_move`, `explore` frontier work and the roadmap lanes. `agenda` and `prime` report only a `banked` count. `resume` un-banks; `done`, `cancel` or `reopen` drop the record. A project `plan` leaves banked tasks out of its tasks, lanes and totals and reports `rollup.banked`. There is no default timer. |
+| `bank pick [--fit MINUTES] [--scope S] [--project P] [--move agent\|person] [--limit N]` | Read-only: the best banked candidates by priority, using the `time-fit` strategy (a task with no estimate does not fit a `--fit` window). `--move` matches `next_move` exactly. Claiming is a separate `claim ID`. |
+| `bank list [--due]` / `bank keep ID [--recheck-after D]` | List the bank. `--due` lists tasks whose `recheck_after` has passed, or where a record they depend on, advance or were banked `--about` changed state at any point since banking or the last keep (read from the event log, so a task done and then reopened still counts), each with `due_because`. A bank record that arrived by sync counts only local changes after its own `since` (or last `checked_at`). Known limit: a synced change that returns to the watched state is not seen, because sync writes no events. A `recheck_after` with a time is due at that instant; a date is due from the start of that day. `keep` records a look and re-baselines. |
+| `obviate ID --by REF --evidence TEXT` | Close a task that something else made unnecessary. `REF` is a Daymark ID or a URI (a commit, a message). The task is cancelled with a structured `obviated` record (reason, link, evidence, actor, time) shown by `show`; `reopen` puts it back as it was (banked with its recheck data, parked, or waiting with its detail). An actor with a standing grant of scope `bank.obviate` closes it directly; anyone else gets a proposal "Obviate X", and its `accept` closes the target in the same write on every surface. Accepting it needs a person or an actor holding the `bank.obviate` grant, on top of the workspace decider policy (an empty decider list does not let any agent accept it). Only a person (a registered actor of type person) may issue, widen or renew a `bank.obviate` grant: `grant add --scope bank.obviate --for WHO`. An agent cannot grant it, even to itself. The `obviated` field is never set by `edit` or a generic write; a missing link (an existing Daymark ID or a URI with a scheme) or evidence is refused. |
+
+Two deliberate exceptions to the bank's invisibility: an explicit `find` returns banked tasks, each marked `banked: true`, because you need it to locate one; and an explicit `@mention` in a note on a banked task still reaches that actor's `inbox`, because someone chose to address them.
+| `roadmap P` | Product roadmap view: triage queue, Now/Next/Later/Icebox/Shipped horizons, initiatives, releases, and health counts. The triage queue holds every capture awaiting triage, whatever stages the project has. |
 | `skip ID` | Pass over one visible open or waiting round of a recurring task. Use `cancel ID` to retire a one-off task. |
 | `wait ID --on WHO [--until D]` / `resume ID` | Park on a person or event. `resume` makes the task actionable now, lifting a start date that is still ahead. |
 | `defer ID D` | Hide until a date. The deadline does not move. |
 | `edit ID [--title T] [--due D] [--assignee WHO] [--delegate WHO] ...` | Change fields. `--due ""` clears a date. `--assignee` names the accountable actor/person; `--delegate` names the actor doing the work. |
-| `actor add "Name" [--type person\|agent\|service] [--alias A] [--principal P]` / `actor list` | Register or list workspace actors. Assignments, `ask --to`, `inbox`, and `digest` resolve registered aliases and messaging principals to the canonical actor ID. |
+| `actor add "Name" [--type person\|agent\|service] [--alias A] [--principal P]` / `actor list` | Register or list workspace actors. Assignments, `ask --to`, `inbox`, and `digest` resolve registered aliases and messaging principals to the canonical actor ID. Only a registered person may register another person. While a workspace has no active person, a local caller (CLI or library) may register the first one or `unarchive` an archived one. A token-bound HTTP caller never creates a person or makes an actor one. |
+| `actor identify ID [--type T] [--name N] [--alias A] [--principal P]` | Change an actor's type, name, aliases or principal; `edit` refuses these. A person record, making an actor a person, or taking a person's name needs a person (decision A30). |
 | `block ID --on OTHER` / `unblock ID --on OTHER` | Add or remove a dependency. A loop of explicit dependency links is refused. |
 | `accept ID` / `dismiss ID` | Decide a proposal. This is the person's decision. |
 | `remind ID "tomorrow 08:00" --to PERSON` | Schedule a timed reminder for an existing person or principal. Check its recipient, channel and pending state. The default worker records locally. |
@@ -289,6 +297,7 @@ config P`) and work inside it.
 | `daymark plan P --tree` / `daymark tree ID [--depth N]` | The hierarchy: epics and what is under them. |
 | `daymark goals` / `daymark goal show G` | Goals with progress across their projects and tasks, and what is at risk. |
 | `daymark changes P --after N` | Whether anything in the project changed after an event cursor (`plan --json` gives it). |
+| `daymark handoff [P] [--for WHO] [--since CURSOR]` | Project or workspace steering read: changed instructions before routine work, unanswered questions/instructions, seen vs answered, versions/op IDs, and receiver pickup evidence (`handoff-first` strategy). [Handoff and steering](handoff-steering.md) |
 
 ### Working in a project
 
@@ -520,6 +529,29 @@ refused with `conflict`. Recover that record with
 the original capture. Read the stored proposal before deciding whether a new
 message expresses the same intent. A source can still belong to an archived
 or dismissed record. Lookup uses only the current workspace.
+
+An `intake --source` reads the same way. `intake` keeps the text on the
+capture whatever fields the project declares, and when it has the form
+`system:kind:id` every read that takes an exact source resolves it:
+`show SOURCE` or `show --source SOURCE` (with `--brief`, `--note`,
+`--since-version` and `--forecast`), `find --source SOURCE`, MCP
+`daymark_view` `show` with `source` or `id`, and `GET /v1/source`. Three rules
+keep this from guessing. An ID always wins: text given in place of the ID is
+read as a source only when no entity has that ID. The owner of a source
+reference (`add`, `propose`, `remember --source`) always wins over an intake
+source of the same text, archived or not. An intake source is a label
+that nothing keeps unique (two ideas can come from one message); it matches
+live tasks only, not archived or cancelled ones, and when it
+matches more than one item the read fails with `conflict` and lists the
+matching IDs; over HTTP the error carries no detail, and `triage` or
+`roadmap`, which print each source, tell them apart. Free text that is not
+`system:kind:id` stays a label: it is shown, and `find TEXT` reaches the item
+by its title. `intake` trims the source, takes a blank one as none, and refuses only one over
+10,000 characters; a source that is not a valid `system:kind:id` reference
+(a URL, a part over the reference limits) is never refused, only kept as a
+label. No write verb takes a source in place
+of an ID; resolve it with `show` first. A capture made by 0.13.0 or earlier on a project with no
+`source` field did not keep its source and can be found only by title.
 
 Use `tasks.show(source="catalog:drawing:page:42")`, `tasks.brief(source=...)`
 or `tasks.read_note(None, note_id, source=...)` in Python. The ID component

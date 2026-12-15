@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Daymark vs. Beads vs. Linear vs. Todoist vs. TODO.md — Daymark</title>
+<meta name="description" content="Answer-first architectural comparison of Daymark, Beads, Linear, Todoist, and TODO.md: where Daymark loses, where Daymark wins, local SQLite storage, multi-agent inbox asks, and MCP.">
+<link rel="canonical" href="https://lavallee.github.io/daymark/vs-beads-and-linear.html">
+<link rel="alternate" type="text/markdown" href="llms.txt" title="Daymark LLM-friendly documentation">
+<meta property="og:title" content="Daymark vs. Beads vs. Linear vs. Todoist vs. TODO.md">
+<meta property="og:description" content="Where Daymark loses (team sprint boards, git-committed repo issue graphs, consumer mobile capture) and where Daymark wins (local SQLite ledger bridging personal commitments and multi-agent inbox asks with structured decisions and MCP).">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://lavallee.github.io/daymark/vs-beads-and-linear.html">
+<meta property="og:site_name" content="Daymark">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Daymark vs. Beads vs. Linear vs. Todoist vs. TODO.md">
+<meta name="twitter:description" content="Answer-first architectural comparison: when to choose Linear, Beads, Todoist, TODO.md, or Daymark's local SQLite ledger for humans and AI agents.">
+<link rel="icon" href="lyra-forge-favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="admiralty-oss.css">
+<script>
+(function () {
+  var saved = null;
+  try { saved = localStorage.getItem('daymark-theme'); } catch (e) {}
+  var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+  if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+})();
+</script>
+<style>
+  .adm-nav-links a[aria-current="page"] { color: var(--white); text-decoration: underline; }
+  .adm-hero h1 { max-width: 24ch; }
+  .adm-answer-box {
+    background: var(--watch);
+    border: 1px solid var(--rule-d);
+    border-left: 3px solid var(--magenta-d);
+    border-radius: 0 var(--radius) var(--radius) 0;
+    padding: 18px 20px;
+    margin: 0 0 28px;
+    color: var(--white);
+    font-size: 15.5px;
+    line-height: 1.55;
+  }
+  .adm-answer-box strong { color: var(--white); }
+  .adm-answer-box p { margin: 0 0 10px; color: var(--mist); }
+  .adm-answer-box p:last-child { margin-bottom: 0; }
+  .adm-answer-box code { color: var(--magenta-d); font-size: 0.9em; }
+  .adm-verdict-tag {
+    display: inline-block;
+    font: 600 11.5px/1.3 var(--data);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 7px;
+    border-radius: 3px;
+    margin-bottom: 6px;
+  }
+  .adm-verdict-lose {
+    background: var(--surface-tint);
+    color: var(--ink);
+    border-left: 3px solid var(--port);
+  }
+  .adm-verdict-win {
+    background: var(--surface-tint);
+    color: var(--ink);
+    border-left: 3px solid var(--stbd);
+  }
+  .adm-panel-meta { font: 500 12px/1.2 var(--data); color: var(--sounding); }
+  .tok-dim { color: var(--sounding); }
+  .tok-hi { color: var(--magenta-d); }
+  .tok-c { color: var(--sounding); }
+  .adm-section p code,
+  .adm-table code {
+    font-size: 0.88em;
+    background: var(--surface-tint);
+    padding: 1px 5px;
+    border-radius: 3px;
+    color: var(--ink);
+  }
+  .adm-footer-meta a { color: var(--mist); text-decoration: none; }
+  .adm-footer-meta a:hover { color: var(--white); text-decoration: underline; }
+</style>
+<script async src="https://www.googletagmanager.com/gtm.js?id=GTM-5KKW832H"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+</script>
+</head>
+<body id="top">
+
+<header class="adm-hero-band">
+  <div class="adm-wrap">
+    <nav class="adm-nav" aria-label="Primary">
+      <a class="adm-brand" href="./">
+        <img src="lyra-forge-favicon.svg" alt="" width="28" height="28">
+        <span class="adm-brand-name">daymark</span>
+        <span class="adm-ver">v0.12.0</span>
+      </a>
+      <div class="adm-nav-links">
+        <a href="./">Overview</a>
+        <a href="vs-beads-and-linear.html" aria-current="page">Compare</a>
+        <a href="./#walkthrough">Walkthrough</a>
+        <a href="./#start">Quickstart</a>
+        <a href="https://github.com/lavallee/daymark/blob/main/docs/mcp.md">MCP</a>
+        <a href="llms.txt">llms.txt</a>
+        <a href="https://github.com/lavallee/daymark">GitHub</a>
+        <button type="button" class="adm-theme-btn" id="theme-toggle" aria-label="Toggle Day and Night Watch theme">Night Watch</button>
+      </div>
+    </nav>
+
+    <div class="adm-hero">
+      <p class="adm-eyebrow">Architecture Comparison · Task &amp; Commitment Ledgers</p>
+      <h1>Daymark vs. Beads vs. Linear vs. Todoist vs. <code>TODO.md</code></h1>
+      <p class="adm-lede">
+        Five tools built for five different jobs. This page states directly where Daymark loses, where Daymark wins, and how the architectures differ on storage, time semantics, multi-agent handoffs, and human decisions.
+      </p>
+
+      <div class="adm-answer-box" role="region" aria-label="Short answer">
+        <p><strong>Short answer:</strong></p>
+        <p>
+          Choose <strong>Linear</strong> for team sprint boards, GitHub PR/issue sync, roadmaps, and hosted engineering triage.
+          Choose <strong>Beads</strong> for a git-backed, repo-local issue graph built for coding agents working across branches inside one codebase.
+          Choose <strong>Todoist</strong> for consumer mobile capture, natural-language date entry, and turnkey cross-device push notifications.
+          Choose <strong><code>TODO.md</code></strong> for a zero-tool checklist inside a single repository with no dependencies, claims, or history.
+          Choose <strong>Daymark</strong> when you want one local SQLite ledger bridging personal commitments and multi-agent <code>inbox --for</code> asks with structured <code>ask</code>/<code>answer</code> decisions, deterministic <code>ready</code> queries, and dependency-free MCP.
+        </p>
+      </div>
+
+      <div class="adm-cta-row">
+        <a class="adm-btn-primary" href="./#start">Try in an empty folder</a>
+        <a class="adm-btn-ghost" href="#where-daymark-loses">Where Daymark loses</a>
+        <a class="adm-btn-ghost" href="#where-daymark-wins">Where Daymark wins</a>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="adm-main">
+  <div class="adm-wrap">
+
+    <section class="adm-section" id="matrix" aria-labelledby="matrix-title">
+      <h2 id="matrix-title">Side-by-side architectural matrix</h2>
+      <p class="adm-section-lead">
+        Facts below compare Daymark (Python 3.11+, MIT, local SQLite) against the standard operational shapes of Beads, Linear, Todoist, and plain Markdown checklists.
+      </p>
+
+      <div class="adm-table-wrap" role="region" tabindex="0" aria-label="Architectural comparison matrix">
+        <table class="adm-table">
+          <thead>
+            <tr>
+              <th scope="col">Dimension</th>
+              <th scope="col">Daymark</th>
+              <th scope="col">Beads</th>
+              <th scope="col">Linear</th>
+              <th scope="col">Todoist</th>
+              <th scope="col"><code>TODO.md</code></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Center of gravity</strong></td>
+              <td>A person and their AI agents across projects, operations, and life</td>
+              <td>A code repository and coding agents working across branches</td>
+              <td>An engineering organization running sprints and releases</td>
+              <td>Personal / small-team daily task capture on phone and desktop</td>
+              <td>One repository's lightweight notes or checklist</td>
+            </tr>
+            <tr>
+              <td><strong>Storage &amp; sync</strong></td>
+              <td>One local SQLite file (optional authenticated HTTP service)</td>
+              <td>Repo-local Dolt / git-backed issue graph synced with clones</td>
+              <td>Hosted multi-tenant cloud SaaS with real-time web/desktop sync</td>
+              <td>Hosted cloud SaaS with native iOS, Android, macOS, and web apps</td>
+              <td>Plain text file committed directly in git</td>
+            </tr>
+            <tr>
+              <td><strong>Time &amp; deadlines</strong></td>
+              <td>Four distinct fields: hard <code>due</code>, <code>plan</code>, earliest <code>start</code>, soft <code>target</code>; strict grammar, never guessed</td>
+              <td>Due date and defer date per code issue</td>
+              <td>Due dates, cycles, and milestones</td>
+              <td>Natural-language date parser blending plans and deadlines into one due field</td>
+              <td>Freeform prose; no machine-checked semantics</td>
+            </tr>
+            <tr>
+              <td><strong>Readiness &amp; dependencies</strong></td>
+              <td>Deterministic <code>daymark ready</code> (start arrived, blockers resolved, children done, live claim respected, <code>--explain</code>)</td>
+              <td><code>bd ready</code> dependency-aware blocker graph for code issues</td>
+              <td>Issue relations (blocks / blocked by) and workflow states</td>
+              <td>No native dependency-gated readiness queue</td>
+              <td>Manual reading only</td>
+            </tr>
+            <tr>
+              <td><strong>Multi-agent handoffs &amp; asks</strong></td>
+              <td>Lease-based <code>claim</code>, <code>inbox --for &lt;actor&gt;</code> with cursors, structured <code>ask</code>/<code>answer</code> choices, <code>proposed</code> consent gate</td>
+              <td>Atomic <code>bd update --claim</code> across repo branches; issues created directly</td>
+              <td>Human assignees and comments via API/webhooks</td>
+              <td>No agent claim leases or structured unlock-ask protocol</td>
+              <td>None; concurrent edits risk merge conflicts</td>
+            </tr>
+            <tr>
+              <td><strong>Agent &amp; MCP interface</strong></td>
+              <td>Dependency-free <code>daymark mcp</code>, <code>daymark prime</code>, compact <code>--json</code> everywhere, idempotent <code>--op</code> retries</td>
+              <td>CLI + JSON output + MCP server for repo issue workflows</td>
+              <td>GraphQL API + official / community MCP integrations (requires cloud account)</td>
+              <td>REST API + community MCP integrations (requires cloud account)</td>
+              <td>Raw file read/edit by the agent</td>
+            </tr>
+            <tr>
+              <td><strong>Recurrence &amp; reminders</strong></td>
+              <td>Fixed-schedule vs. after-completion repeats (skip &ne; done) + durable reminder outbox</td>
+              <td>Operational patrol molecules; no calendar recurrence rules</td>
+              <td>Recurring issue templates</td>
+              <td>Rich consumer recurring tasks and turnkey mobile push alerts</td>
+              <td>None</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="adm-section" id="where-daymark-loses" aria-labelledby="loses-title">
+      <h2 id="loses-title">Where Daymark loses</h2>
+      <p class="adm-section-lead">
+        Do not adopt Daymark if your primary need is one of the workflows below. Pick the tool built for that job and keep Daymark beside it only if you also need a personal or cross-agent commitment ledger.
+      </p>
+
+      <ul class="adm-rows">
+        <li class="adm-row">
+          <div>
+            <span class="adm-verdict-tag adm-verdict-lose">Use Linear</span>
+            <h3>Team sprint boards, GitHub PR sync, and org roadmaps</h3>
+          </div>
+          <p>
+            If an engineering team needs Kanban cycles, automatic GitHub PR status transitions, triage queues, Slack notifications, and hosted executive roadmaps, use <strong>Linear</strong>. Daymark has no hosted SaaS UI, no sprint velocity charts, and no GitHub PR state machine.
+          </p>
+        </li>
+        <li class="adm-row">
+          <div>
+            <span class="adm-verdict-tag adm-verdict-lose">Use Beads</span>
+            <h3>Git-committed, repo-local issue graphs for coding agents</h3>
+          </div>
+          <p>
+            If your work is a codebase with many coding agents creating, splitting, and merging bug and feature tickets across git branches, use <strong>Beads</strong>. Daymark learned <code>ready</code>, <code>prime</code>, <code>claim</code>, and <code>onboard</code> from Beads, but Daymark is not a git-merged repository tracker. The two pair cleanly: let Beads own the code ticket and let Daymark track the external commitment or human approval that depends on it via a source reference.
+          </p>
+        </li>
+        <li class="adm-row">
+          <div>
+            <span class="adm-verdict-tag adm-verdict-lose">Use Todoist</span>
+            <h3>Consumer mobile capture and turnkey push notifications</h3>
+          </div>
+          <p>
+            If you want to type &ldquo;buy milk every other Tuesday at 5pm&rdquo; on your phone and receive native iOS/Android push alerts without configuring a sink, use <strong>Todoist</strong>. Daymark intentionally rejects fuzzy natural-language date guessing, ships no mobile app, and treats its default reminder worker as a recording outbox rather than a hosted push service.
+          </p>
+        </li>
+        <li class="adm-row">
+          <div>
+            <span class="adm-verdict-tag adm-verdict-lose">Use TODO.md</span>
+            <h3>Zero-tool checklist inside a single repository</h3>
+          </div>
+          <p>
+            If one person just wants ten checkboxes next to their code with zero CLI installation, no SQLite file, and no agent handoffs, a plain <code>TODO.md</code> is simpler and faster to edit than any structured ledger.
+          </p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="adm-section" id="where-daymark-wins" aria-labelledby="wins-title">
+      <h2 id="wins-title">Where Daymark wins</h2>
+      <p class="adm-section-lead">
+        Daymark is built for the gap none of those four tools cover: a single local SQLite ledger where a person's real commitments and their AI agents' work meet without cloud lock-in or noisy prompts.
+      </p>
+
+      <ul class="adm-rows">
+        <li class="adm-row">
+          <div>
+            <span class="adm-verdict-tag adm-verdict-win">Single local SQLite ledger</span>
+            <h3>Personal commitments and multi-agent work in one file</h3>
+          </div>
+          <p>
+            Repositories, releases, vendor deposits, and personal deadlines compete for the same person's hours. Daymark holds all of them in one local SQLite file (no cloud account, no LLM required) so every agent session reads the same ground truth via CLI, Python library, or dependency-free <code>daymark mcp</code>.
+          </p>
+        </li>
+        <li class="adm-row">
+          <div>
+            <span class="adm-verdict-tag adm-verdict-win">Structured human-unlock asks</span>
+            <h3>Multi-agent <code>inbox --for</code> with typed <code>ask</code> / <code>answer</code> decisions</h3>
+          </div>
+          <p>
+            When an agent hits a gate only a person can clear, it files a structured ask (<code>--to</code>, <code>--kind approve|choose|input</code>, <code>--option</code>, <code>--recommend</code>, <code>--intent</code>) and chains downstream work behind it with <code>--after</code>. The person reads <code>daymark inbox --for marc</code>, replies once with <code>daymark answer --choice 1</code>, and the blocked agent task immediately surfaces in <code>daymark ready --move agent</code>.
+          </p>
+        </li>
+        <li class="adm-row">
+          <div>
+            <span class="adm-verdict-tag adm-verdict-win">Non-lossy time &amp; consent</span>
+            <h3>Hard deadlines kept apart from plans, plus a <code>proposed</code> gate</h3>
+          </div>
+          <p>
+            Moving a planned workday never falsifies a real cutoff, and only a missed <code>due</code> date is overdue. Suggestions from agents land as <code>proposed</code> &mdash; visible on the agenda, off the ready list, and silent on reminders until the person accepts them.
+          </p>
+        </li>
+        <li class="adm-row">
+          <div>
+            <span class="adm-verdict-tag adm-verdict-win">Deterministic handoffs</span>
+            <h3>One <code>ready</code> rule, expiring claims, and idempotent retries</h3>
+          </div>
+          <p>
+            <code>daymark ready --json</code> applies one inspectable rule (and <code>--explain</code> says exactly why held items are waiting). Lease-based <code>claim --minutes</code> prevents two agents from colliding without permanently wedging work if a session crashes, and optimistic versions plus operation IDs make agent retries safe.
+          </p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="adm-section" id="verify" aria-labelledby="verify-title">
+      <h2 id="verify-title">Verify the handoff loop locally in 15 seconds</h2>
+      <p class="adm-section-lead">
+        No account, no daemon, no model key. Create a throwaway workspace and watch an agent ask, a human decision, and a dependency-gated agent pickup run on one SQLite file:
+      </p>
+
+      <div class="adm-panel" aria-label="Local verification commands">
+        <div class="adm-panel-bar">
+          <span class="adm-panel-meta">Local SQLite verification · 0 cloud accounts · 0 API keys</span>
+        </div>
+        <div class="adm-panel-body">
+<pre><span class="tok-dim">$</span> <span class="tok-hi">daymark init --here</span>
+<span class="tok-dim">$</span> <span class="tok-hi">daymark --as agent-a add "Approve DNS cutover" --id unlock-dns --move answer</span>
+<span class="tok-dim">$</span> <span class="tok-hi">daymark --as agent-a ask unlock-dns "Approve cutover now?" --to marc --kind approve --option "Approve" --option "Hold" --recommend 1</span>
+<span class="tok-dim">$</span> <span class="tok-hi">daymark --as agent-a add "Run docs cutover" --id deploy-docs --after unlock-dns --move agent</span>
+<span class="tok-dim">$</span> <span class="tok-hi">daymark inbox --for marc</span>
+<span class="tok-dim">$</span> <span class="tok-hi">daymark --as marc answer unlock-dns "Approved." --choice 1 &amp;&amp; daymark --as marc done unlock-dns</span>
+<span class="tok-dim">$</span> <span class="tok-hi">daymark ready --move agent --json</span>
+<span class="tok-c"># deploy-docs is now unblocked and ready for any agent to claim</span></pre>
+        </div>
+      </div>
+
+      <aside class="adm-source">
+        <strong>Further reading:</strong> See <a href="./">the interactive Daymark overview</a>, <a href="https://github.com/lavallee/daymark/blob/main/docs/work-and-life.md#what-daymark-learned-from-beads">what Daymark learned from Beads</a>, the <a href="https://github.com/lavallee/daymark/blob/main/docs/comparison.md">full product comparison</a>, or <a href="llms.txt"><code>llms.txt</code></a>.
+      </aside>
+    </section>
+
+  </div>
+</main>
+
+<footer class="adm-footer">
+  <div class="adm-wrap">
+    <div class="adm-footer-top">
+      <a class="adm-footer-brand" href="https://lyra-forge.com">
+        <img src="lyra-forge-favicon.svg" alt="" width="24" height="24">
+        <span>Lyra Forge OSS</span>
+      </a>
+      <ul class="adm-siblings" aria-label="Lyra Forge open-source tools">
+        <li><a href="https://lavallee.github.io/somm/">somm</a></li>
+        <li><a href="https://lavallee.github.io/milton/">milton</a></li>
+        <li><a href="https://lavallee.github.io/vizier/">vizier</a></li>
+        <li><a href="https://lavallee.github.io/artoo/">artoo</a></li>
+        <li><a href="https://lavallee.github.io/daymark/" aria-current="page">daymark</a></li>
+        <li><a href="https://lavallee.github.io/spindle/">spindle</a></li>
+        <li><a href="https://lavallee.github.io/toucan/">toucan</a></li>
+        <li><a href="https://lavallee.github.io/flip/">flip</a></li>
+        <li><a href="https://lavallee.github.io/yoinker/">yoinker</a></li>
+        <li><a href="https://lavallee.github.io/leyline/">leyline</a></li>
+      </ul>
+    </div>
+    <div class="adm-footer-meta">
+      <span>Daymark · <a href="https://github.com/lavallee/daymark/blob/main/LICENSE">MIT License</a> · Zero CDN dependencies</span>
+      <span>
+        <a href="https://lyra-forge.com">lyra-forge.com</a> ·
+        <a href="https://lavallee.github.io">lavallee.github.io</a> ·
+        <a href="https://github.com/lavallee/daymark">GitHub</a> ·
+        <a href="llms.txt">llms.txt</a>
+      </span>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var themeBtn = document.getElementById('theme-toggle');
+  function syncThemeLabel() {
+    if (!themeBtn) return;
+    var isDark = root.getAttribute('data-theme') === 'dark';
+    themeBtn.textContent = isDark ? 'Day Watch' : 'Night Watch';
+    themeBtn.setAttribute('aria-pressed', String(isDark));
+  }
+  syncThemeLabel();
+  if (themeBtn) {
+    themeBtn.addEventListener('click', function () {
+      var isDark = root.getAttribute('data-theme') === 'dark';
+      var next = isDark ? 'light' : 'dark';
+      if (next === 'dark') {
+        root.setAttribute('data-theme', 'dark');
+      } else {
+        root.removeAttribute('data-theme');
+      }
+      try { localStorage.setItem('daymark-theme', next); } catch (e) {}
+      syncThemeLabel();
+    });
+  }
+})();
+</script>
+</body>
+</html>
