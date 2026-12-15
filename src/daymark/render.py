@@ -1587,7 +1587,7 @@ Projects (as plain or as structured as the work needs)
       a stage sets the status; done, cancel and reopen move the card too
   daymark project add|set|stages|types|fields|config|presets   shape a project (presets: simple, kanban, milestones, epics, event, product)
   daymark intake "T" --project P [--type feature|bug|perf|pitch|research] [--impact low|medium|high|critical] [--area A] [--source S] [--meta KEY=VALUE]   park in triage out of Today
-  daymark triage [--project P]   list captures awaiting triage, oldest first; never writes
+  daymark triage [--project P]   list captures awaiting triage, oldest first; changes nothing
   daymark triage ID --accept [--stage S] [--horizon now|next|later] [--appetite small|medium|big] | --icebox | --dismiss | --duplicate-of OTHER
   daymark bank ID [--recheck-after D] [--about REF]   park low-priority work out of every view; resume ID un-banks (no timer)
   daymark bank pick [--fit MIN] [--project P] [--move agent|person]   spare-capacity candidates, read-only; claim ID takes one

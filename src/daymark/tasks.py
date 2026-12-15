@@ -31,6 +31,7 @@ from . import coordination, plans, views
 from .client import Client
 from .cursors import cursor_number
 from .models import (
+    MAX_EXACT,
     OBVIATE_METADATA,
     DomainError,
     Recurrence,
@@ -2497,6 +2498,31 @@ class Tasks:
     # -- product management: triage intake, disposition and roadmap
 
     @staticmethod
+    def capture_source_text(source):
+        """An intake source as it is stored: trimmed, 1 to 700 characters, or None when not given.
+
+        Text written ``SYSTEM:KIND:ID`` is an address a read resolves, so it must be one a read
+        can resolve: each part present, system and kind at most 100 characters, the ID at most 500.
+        Any other text is a label and is kept as written.
+        """
+        if source is None:
+            return None
+        text = source.strip() if isinstance(source, str) else ""
+        if not 1 <= len(text) <= 700:
+            raise DomainError("invalid", "An intake source is 1 to 700 characters of text, not blank")
+        if text.count(":") >= 2:
+            try:
+                SourceRef.parse_ref(text)
+            except DomainError:
+                raise DomainError(
+                    "invalid",
+                    "A source written SYSTEM:KIND:ID needs every part, with system and kind of at most "
+                    "100 characters and an ID of at most 500",
+                    ["Shorten the part, or use a label with fewer than two colons."],
+                ) from None
+        return text
+
+    @staticmethod
     def capture_meta(meta):
         """Check provenance for a capture: a small flat record of named scalars.
 
@@ -2525,10 +2551,14 @@ class Tasks:
             if key in out:
                 raise DomainError("invalid", "A capture metadata key is given once", [f"repeated key: {key}"])
             text = isinstance(value, str) and 1 <= len(value) <= 2000
-            number = isinstance(value, (int, float)) and math.isfinite(value)
+            if isinstance(value, int):  # bool included; a float cannot hold a larger integer exactly
+                number = -MAX_EXACT <= value <= MAX_EXACT
+            else:
+                number = isinstance(value, float) and math.isfinite(value)
             if not (text or number):  # bool is an int
                 raise DomainError(
-                    "invalid", "A capture metadata value is text of 1 to 2,000 characters, a number or a boolean",
+                    "invalid", "A capture metadata value is text of 1 to 2,000 characters, a finite number "
+                    "(an integer within 2**53 - 1) or a boolean",
                     [f"key: {key}"],
                 )
             out[key] = value
@@ -2569,6 +2599,7 @@ class Tasks:
         """
         if bank and active:
             raise DomainError("invalid", "Choose one: active work or the bank")
+        given_source, source = source, self.capture_source_text(source)
         proj = self.engine.get(*self._ws, project)
         if proj["kind"] != "project":
             raise DomainError("invalid", f"{project!r} is not a project")
@@ -2620,19 +2651,34 @@ class Tasks:
             }
         # The fact that makes this a capture rather than a task someone shelved: every
         # view that counts or lists work awaiting triage reads it (decision A32).
-        record = {} if active or bank else {"untriaged": True}
+        record = {"untriaged": not (active or bank)}
         if source is not None:
-            if not isinstance(source, str) or not 1 <= len(source) <= 700:
-                raise DomainError("invalid", "An intake source is 1 to 700 characters of text")
             # Kept whatever fields the project declares, so the capture can be found by it:
             # a SYSTEM:KIND:ID source reads in place of the ID (decision A33).
             record["source"] = source
-        if provenance := self.capture_meta(meta):
+        provenance = self.capture_meta(meta)
+        if provenance:
             record["meta"] = provenance
         payload["metadata"] = {views.INTAKE: record}
-        return self.engine.execute(
-            *self._ws, self._op_id(op), "create", payload, expected_version=0, **self._who
-        )
+        key = self._op_id(op)
+        try:
+            return self.engine.execute(*self._ws, key, "create", payload, expected_version=0, **self._who)
+        except Exception as exc:
+            reused = getattr(exc, "code", None) == "conflict" or getattr(exc, "status_code", None) == 409
+            if not reused or op is None or provenance or self.engine.receipt(*self._ws, key) is None:
+                raise
+            # The operation is already recorded, so this can only replay it, never write. A capture
+            # recorded by 0.13.0 or earlier was requested without the intake record, and with the
+            # source exactly as given; an adapter retrying it must get its first capture back.
+            earlier = {k: v for k, v in payload.items() if k != "metadata"}
+            if given_source is not None and "source" in (earlier.get("values") or {}):
+                earlier["values"] = {**earlier["values"], "source": given_source}
+            from .errors import ClientError
+
+            try:
+                return self.engine.execute(*self._ws, key, "create", earlier, expected_version=0, **self._who)
+            except (DomainError, ClientError):
+                raise exc from None  # A different request under this operation ID: the first refusal stands.
 
     def triage(
         self,
@@ -2659,84 +2705,116 @@ class Tasks:
         modes = sum(bool(x) for x in (dismiss or duplicate_of, icebox, accept or stage, bank))
         if modes > 1:
             raise DomainError("invalid", "Choose one disposition: accept/stage, icebox, bank, or dismiss/duplicate_of")
-        current = self.engine.get(*self._ws, id)
-        if current["kind"] != "task":
-            raise DomainError("invalid", "Only tasks can be triaged")
-        proj = self.engine.get(*self._ws, current["project_id"]) if current.get("project_id") else None
-        stage_ids = {s["id"] for s in plans.stages(proj)} if proj else set()
-        field_ids = {f["id"] for f in (proj.get("fields") or [])} if proj else set()
-
-        fields = {}
-        values = dict(current.get("values") or {})
-        for key, val in (
-            ("horizon", horizon),
-            ("appetite", appetite),
-            ("impact", impact),
-            ("area", area),
-        ):
-            if val is not None and key in field_ids:
-                values[key] = val
-
         reason_note = note
         if duplicate_of:
             dup_msg = f"Duplicate of {duplicate_of}"
             reason_note = f"{dup_msg}. {note}" if note else dup_msg
 
-        if dismiss or duplicate_of:
-            if "dropped" in stage_ids:
-                fields["stage"] = "dropped"
-            else:
-                fields["status"] = "cancelled"
-        elif bank:
-            if current["kind"] != "task" or current["archived"] or current["status"] not in ("open", "waiting", "parked"):
-                raise DomainError("invalid", "Only a live task can be banked")
-            fields["status"] = "parked"
-            fields["bank"] = self._bank_record(current, None, recheck_after=recheck_after)
-        elif icebox:
-            if "icebox" in stage_ids:
-                fields["stage"] = "icebox"
-            else:
+        def changes(current, retry):
+            """The fields this disposition writes, from the one read the write is versioned against.
+
+            On a replay ``current`` is the record as the first attempt read it, so the request
+            is rebuilt exactly; otherwise it is the read ``_act`` guards with its version, so a
+            concurrent change is a conflict and is never overwritten.
+            """
+            if current["kind"] != "task":
+                raise DomainError("invalid", "Only tasks can be triaged")
+            proj = self.engine.get(*self._ws, current["project_id"]) if current.get("project_id") else None
+            stage_ids = {s["id"] for s in plans.stages(proj)} if proj else set()
+            field_ids = {f["id"] for f in (proj.get("fields") or [])} if proj else set()
+
+            fields = {}
+            values = dict(current.get("values") or {})
+            for key, val in (
+                ("horizon", horizon),
+                ("appetite", appetite),
+                ("impact", impact),
+                ("area", area),
+            ):
+                if val is not None and key in field_ids:
+                    values[key] = val
+
+            if dismiss or duplicate_of:
+                if "dropped" in stage_ids:
+                    fields["stage"] = "dropped"
+                else:
+                    fields["status"] = "cancelled"
+            elif bank:
+                if current["kind"] != "task" or current["archived"] or current["status"] not in ("open", "waiting", "parked"):
+                    raise DomainError("invalid", "Only a live task can be banked")
                 fields["status"] = "parked"
-            if "horizon" in field_ids and horizon is None:
-                values["horizon"] = "icebox"
-        else:
-            target_stage = stage
-            if target_stage is None and accept:
-                target_stage = "backlog" if "backlog" in stage_ids else None
-            if target_stage is not None:
-                fields["stage"] = target_stage
-            elif accept and current["status"] in ("parked", "proposed"):
-                fields["status"] = "open"
+                if retry:
+                    # The kernel stamps ``since``; the request never carried it.
+                    fields["bank"] = {k: v for k, v in retry["result"]["bank"].items() if k != "since"}
+                else:
+                    fields["bank"] = self._bank_record(current, None, recheck_after=recheck_after)
+            elif icebox:
+                if "icebox" in stage_ids:
+                    fields["stage"] = "icebox"
+                else:
+                    fields["status"] = "parked"
+                if "horizon" in field_ids and horizon is None:
+                    values["horizon"] = "icebox"
+            else:
+                target_stage = stage
+                if target_stage is None and accept:
+                    target_stage = "backlog" if "backlog" in stage_ids else None
+                if target_stage is not None:
+                    fields["stage"] = target_stage
+                elif accept and current["status"] in ("parked", "proposed"):
+                    fields["status"] = "open"
 
-        if modes:
-            # A disposition is the decision. Record it, so a capture that stays parked on a
-            # project with no icebox stage leaves the triage queue (decision A32).
-            metadata = current.get("metadata") or {}
-            record = metadata.get(views.INTAKE)
-            if (record or {}).get("untriaged") or (record is None and not current.get("stage")):
-                decided = {k: v for k, v in (record or {}).items() if k != "untriaged"}
-                fields["metadata"] = {**metadata, views.INTAKE: decided}
-        if values != (current.get("values") or {}):
-            fields["values"] = values
-        if milestone is not None:
-            fields["milestone_id"] = milestone
-        if parent is not None:
-            fields["parent_id"] = parent
-        if priority is not None:
-            fields["priority"] = priority
+            if modes:
+                # A disposition is the decision. Record it on a capture, so one that stays parked on
+                # a project with no icebox stage leaves the triage queue (decision A32). A task that
+                # was never captured is left as it is.
+                metadata = current.get("metadata") or {}
+                flag = views.triage_flag(current)
+                if flag or (flag is None and self._legacy_capture(current, retry)):
+                    record = metadata.get(views.INTAKE)
+                    decided = {**(record if isinstance(record, dict) else {}), "untriaged": False}
+                    fields["metadata"] = {**metadata, views.INTAKE: decided}
+            if values != (current.get("values") or {}):
+                fields["values"] = values
+            if milestone is not None:
+                fields["milestone_id"] = milestone
+            if parent is not None:
+                fields["parent_id"] = parent
+            if priority is not None:
+                fields["priority"] = priority
+            if not fields and not reason_note:
+                raise DomainError("invalid", "Nothing to update in triage")
+            return fields
 
-        if not fields and not reason_note:
-            raise DomainError("invalid", "Nothing to update in triage")
+        if not reason_note:
+            return self._act(id, "update", build=changes, op=op)
+        current = self.engine.get(*self._ws, id)
+        fields = changes(current, None)
+        if fields:
+            # The note and the update are a pair guarded by the version just read.
+            return self._with_note(id, "update", fields, reason_note, self._op_id(op), current["version"])
+        return self.note(id, reason_note, op=op)
 
-        if reason_note and fields:
-            base = self._op_id(op)
-            return self._with_note(id, "update", fields, reason_note, base, current["version"])
-        if reason_note:
-            return self.note(id, reason_note, op=op)
-        return self._act(id, "update", fields, op=op)
+    def _legacy_capture(self, current, retry):
+        """Whether an unmarked task is a capture from an earlier release that still awaits triage.
+
+        Such a capture has no intake record, so the view that defines awaiting triage is asked.
+        A replay repeats what the first attempt decided, which its receipt shows.
+        """
+        if retry:
+            return views.triage_flag(retry["result"]) is False
+        if current.get("stage") or current["status"] != "parked" or current.get("bank") or not current.get("project_id"):
+            return False
+        try:
+            rows = self.engine.triage_queue(*self._ws, now=self._now, project=current["project_id"])
+        except Exception as exc:  # A service too old to list the queue has no such captures to mark.
+            if getattr(exc, "code", None) == "invalid" or getattr(exc, "status_code", None) in {404, 405}:
+                return False
+            raise
+        return any(row["id"] == current["id"] for row in rows)
 
     def triage_queue(self, *, project=None, scope=None):
-        """The captures awaiting triage, oldest first, each with its project, type, source and age. Never writes."""
+        """The captures awaiting triage, oldest first, each with its project, type, source and age. A read."""
         extra = {k: v for k, v in (("scope", scope), ("project", project)) if v is not None}
         return self.engine.triage_queue(*self._ws, now=self._now, **extra)
 

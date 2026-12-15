@@ -914,7 +914,7 @@ def _simple_write(args):
     if args.command == "ritual":
         return args.action == "close" and bool(args.record)
     if args.command == "triage":
-        return args.id is not None  # Without an ID it lists what awaits triage and never writes.
+        return args.id is not None  # Without an ID it is a read: it lists what awaits triage.
     return hasattr(args, "op")
 
 
@@ -1244,7 +1244,7 @@ def _simple(args, engine) -> int:
 
         chosen = [flag for flag in ("accept", "stage", "icebox", "dismiss", "duplicate_of", "horizon", "appetite",
                                     "impact", "area", "milestone", "parent", "priority", "note", "bank",
-                                    "recheck_after") if getattr(args, flag) not in (None, False)]
+                                    "recheck_after") if getattr(args, flag) is not None and getattr(args, flag) is not False]
         if chosen or args.op:
             raise DomainError("invalid", "A triage disposition needs the ID of the item to decide",
                               ["Run daymark triage [--project P] to list what awaits triage."])

@@ -3126,9 +3126,11 @@ class Store:
     def _source_owner(self, workspace, ref):
         """The one entity an exact source names, or None. Call inside a read transaction.
 
-        A source names the owner of a kernel source reference (unique in a workspace) and
-        any capture whose ``intake --source`` recorded the same text. The second is a label
-        nothing keeps unique, so more than one match is refused with the matching IDs.
+        The owner of a kernel source reference wins outright: it is unique in a workspace, and
+        a label on another task must not take a captured record's address away. Only when no
+        entity owns the reference is the text read as what ``intake --source`` recorded on a
+        live task. That is a label nothing keeps unique, so more than one match is refused
+        with the matching IDs.
         """
         from . import views
 
@@ -3136,15 +3138,16 @@ class Store:
             "SELECT entity_id FROM daymark_sources WHERE workspace=? AND system=? AND kind=? AND ref_id=?",
             (workspace, ref.system, ref.kind, ref.id),
         ).fetchone()
-        owners = {row[0]} if row is not None else set()
-        owners.update(views.capture_owners(self, workspace, f"{ref.system}:{ref.kind}:{ref.id}"))
+        if row is not None:
+            return row[0]
+        owners = views.capture_owners(self, workspace, f"{ref.system}:{ref.kind}:{ref.id}")
         if len(owners) > 1:
             raise DomainError(
                 "conflict",
                 f"{len(owners)} items match this source",
-                ["Matching IDs: " + ", ".join(sorted(owners)), "Read one by its ID."],
+                ["Matching IDs: " + ", ".join(owners), "Read one by its ID."],
             )
-        return next(iter(owners), None)
+        return owners[0] if owners else None
 
     def _read_entity(self, read, workspace, id, source, *args, **kwargs):
         """Resolve a source and inspect its owner within the very same snapshot."""

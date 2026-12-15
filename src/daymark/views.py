@@ -698,9 +698,12 @@ def awaiting_triage(item, created_parked=False) -> bool:
     A live, unbanked, parked task in a project awaits triage when it sits in the
     project's ``triage`` stage, or sits on no stage and ``intake`` captured it and no
     ``triage`` disposition has been recorded since. ``created_parked`` stands in for
-    the intake record on a capture written before that record existed: only
-    ``intake`` creates a task already parked, and ``park`` is always a later update.
-    A parked task a person shelved with ``park`` was never a capture and is not here.
+    the intake record on a capture written before that record existed: it says the
+    task's create event wrote it parked, on no stage or in ``triage``. That is what
+    ``intake`` wrote; ``add`` creates open work or work on a named stage, and ``park``
+    is always a later update. A generic ``create`` of a parked, stage-less task looks
+    the same and is counted too. A parked task a person shelved with ``park`` was
+    never a capture and is not here.
     """
     if item["kind"] != "task" or item["archived"] or item["status"] != "parked":
         return False
@@ -708,47 +711,139 @@ def awaiting_triage(item, created_parked=False) -> bool:
         return False
     if item.get("stage"):
         return item["stage"] == "triage"
+    flag = triage_flag(item)
+    return bool(created_parked) if flag is None else flag
+
+
+def triage_flag(item):
+    """What the intake record says: True while undecided, False once decided or never queued, None when it says nothing."""
     record = (item.get("metadata") or {}).get(INTAKE)
-    if record is None:
-        return bool(created_parked)
-    return bool(record.get("untriaged"))
+    flag = record.get("untriaged") if isinstance(record, dict) else None
+    return flag if isinstance(flag, bool) else None
 
 
-def _created_parked(store, workspace, id) -> bool:
-    row = store.db.execute(
-        "SELECT after_data FROM daymark_events WHERE workspace=? AND entity_id=? AND action='create' "
-        "ORDER BY seq LIMIT 1",
-        (workspace, id),
-    ).fetchone()
-    return bool(row and row[0] and json.loads(row[0]).get("status") == "parked")
+def _captured_at_create(after) -> bool:
+    """Whether a create event wrote what ``intake`` writes: parked, on no stage or in triage."""
+    return after.get("status") == "parked" and after.get("stage") in (None, "triage")
 
 
-def _is_untriaged(store, workspace, item) -> bool:
-    legacy = not item.get("stage") and INTAKE not in (item.get("metadata") or {})
-    return awaiting_triage(item, legacy and _created_parked(store, workspace, item["id"]))
+_PARKED_TASKS = " FROM daymark_entities e WHERE e.workspace=? AND e.kind='task' AND e.archived=0 AND e.status='parked'"
+# One pass over the parked tasks answers both questions the working views ask about them
+# (how many are banked, which await triage). SQLite hands back only the five facts the
+# definition reads, so no task record is parsed in Python on the way to a count.
+# {scope} adds the scope only when the caller filters by it.
+_PARKED_FACTS = (
+    "SELECT e.id, e.version, "
+    "json_extract(e.data,'$.bank','$.stage','$.project_id','$.metadata.\"daymark.intake\".untriaged'{scope})"
+    + _PARKED_TASKS
+)
+# The create events of every unmarked candidate, in one statement however many there are.
+_CAPTURED_AT_CREATE = (
+    "SELECT ev.entity_id FROM daymark_events ev WHERE ev.workspace=? AND ev.action='create' "
+    "AND ev.entity_id IN (SELECT value FROM json_each(?)) "
+    "AND json_extract(ev.after_data,'$.status','$.stage') IN ('[\"parked\",null]','[\"parked\",\"triage\"]')"
+)
 
 
-def _untriaged_rows(store, workspace, scope=None, project=None):
-    """Every task awaiting triage, oldest capture first. Call inside a read transaction."""
-    base = "SELECT data FROM daymark_entities WHERE workspace=? AND kind='task' AND archived=0 AND status='parked'"
+def _has_json(store) -> bool:
+    """Whether this SQLite has its JSON functions. A build without them takes the slower path."""
     try:
-        rows = store.db.execute(
-            base + " AND json_extract(data,'$.bank') IS NULL AND json_extract(data,'$.project_id') IS NOT NULL "
-            "AND (json_extract(data,'$.stage') IS NULL OR json_extract(data,'$.stage')='triage')",
-            (workspace,),
-        ).fetchall()
+        store.db.execute("SELECT json_extract('{}','$.a') FROM json_each('[]')").fetchall()
     except sqlite3.OperationalError as exc:
-        if "no such function: json_extract" not in str(exc):
+        if "json" not in str(exc):
             raise
-        rows = store.db.execute(base, (workspace,)).fetchall()
-    found = []
-    for (data,) in rows:
-        item = json.loads(data)
-        if project is not None and item.get("project_id") != project:
-            continue
-        if in_scope(item, scope) and _is_untriaged(store, workspace, item):
-            found.append(item)
-    return sorted(found, key=lambda x: (x["created_at"], x["id"]))
+        return False
+    return True
+
+
+def _parked_facts(store, workspace, scope=None, project=None):
+    """``(banked, ids)``: how many parked tasks are banked, and which await triage. In a read transaction.
+
+    ``project`` narrows the triage answer only. The event log is read once, for the stage-less
+    tasks whose intake record says nothing and that have changed since they were created.
+    """
+    if not _has_json(store):
+        banked = sum(1 for x in _banked_rows(store, workspace) if in_scope(x, scope))
+        return banked, _untriaged_without_json(store, workspace, scope, project, records=False)
+    rows = store.db.execute(_PARKED_FACTS.format(scope="" if scope is None else ",'$.scope'"), (workspace,)).fetchall()
+    banked, waiting, unmarked = 0, [], []
+    verdicts = {}  # Many tasks share the same few facts; the definition is asked once for each.
+    for id, version, text in rows:
+        verdict = verdicts.get(text)
+        if verdict is None:
+            verdict = verdicts[text] = _parked_verdict(json.loads(text), scope, project)
+        if verdict == "banked":
+            banked += 1
+        elif verdict == "waiting":
+            waiting.append(id)
+        elif verdict == "unmarked":
+            # The record says nothing: a capture only if it was created as one. A task still at
+            # version 1 is what its create wrote, so it answers without the event log.
+            (waiting if version == 1 else unmarked).append(id)
+    if unmarked:
+        created = {id for (id,) in store.db.execute(_CAPTURED_AT_CREATE, (workspace, json.dumps(unmarked)))}
+        waiting.extend(id for id in unmarked if id in created)
+    return banked, waiting
+
+
+def _parked_verdict(facts, scope, project) -> str:
+    """Where one parked task's facts put it: ``banked``, ``waiting``, ``unmarked`` (ask its create event) or ``no``."""
+    bank, stage, project_id, flag, *item_scope = facts
+    if item_scope and (item_scope[0] or "") != scope:
+        return "no"
+    if bank:
+        return "banked"
+    if project is not None and project_id != project:
+        return "no"
+    item = {
+        "kind": "task", "archived": False, "status": "parked", "bank": bank, "project_id": project_id,
+        "stage": stage, "metadata": {INTAKE: {"untriaged": flag}},
+    }
+    if awaiting_triage(item):
+        return "waiting"
+    return "unmarked" if awaiting_triage(item, created_parked=True) else "no"
+
+
+def parked_counts(store, workspace, scope=None) -> tuple[int, int]:
+    """``(banked, untriaged)``: all the working views say about parked work, from one pass."""
+    banked, waiting = _parked_facts(store, workspace, scope)
+    return banked, len(waiting)
+
+
+def _untriaged(store, workspace, scope=None, project=None, *, records=False):
+    """IDs of the tasks awaiting triage, or the records oldest capture first. In a read transaction."""
+    if records and not _has_json(store):
+        return _untriaged_without_json(store, workspace, scope, project, records=True)
+    ids = _parked_facts(store, workspace, scope, project)[1]
+    if not records or not ids:
+        return ids
+    rows = store.db.execute(
+        "SELECT data FROM daymark_entities WHERE workspace=? AND id IN (SELECT value FROM json_each(?))",
+        (workspace, json.dumps(ids)),
+    )
+    return sorted((json.loads(data) for (data,) in rows), key=lambda x: (x["created_at"], x["id"]))
+
+
+def _untriaged_without_json(store, workspace, scope, project, *, records):
+    """The same answer on an SQLite built without its JSON functions: parse in Python, one event query per batch."""
+    items = [json.loads(data) for (data,) in store.db.execute("SELECT e.data" + _PARKED_TASKS, (workspace,))]
+    items = [x for x in items if (project is None or x.get("project_id") == project) and in_scope(x, scope)]
+    untouched = {x["id"] for x in items if x["version"] == 1 and _captured_at_create(x)}
+    legacy = [
+        x["id"] for x in items
+        if not x.get("stage") and triage_flag(x) is None and x["id"] not in untouched
+    ]
+    created = set()
+    for start in range(0, len(legacy), 500):
+        batch = legacy[start:start + 500]
+        rows = store.db.execute(
+            "SELECT entity_id, after_data FROM daymark_events WHERE workspace=? AND action='create' "
+            f"AND entity_id IN ({','.join('?' * len(batch))})",
+            (workspace, *batch),
+        )
+        created.update(id for id, after in rows if after and _captured_at_create(json.loads(after)))
+    found = [x for x in items if awaiting_triage(x, x["id"] in created or x["id"] in untouched)]
+    return sorted(found, key=lambda x: (x["created_at"], x["id"])) if records else [x["id"] for x in found]
 
 
 def capture_source(item):
@@ -762,29 +857,35 @@ def capture_source(item):
 
 
 def capture_owners(store, workspace, text) -> list[str]:
-    """IDs of the tasks captured from exactly this source text, archived included. In a read transaction.
+    """IDs of the live tasks captured from exactly this source text. Call inside a read transaction.
 
     An intake source is a label, not a kernel source reference: nothing makes it unique,
-    so this can return several. The caller decides what more than one means.
+    so this can return several. The caller decides what more than one means. Archived and
+    cancelled tasks are left out: a label on finished work must not shadow the live one.
     """
-    base = "SELECT data FROM daymark_entities WHERE workspace=? AND kind='task'"
+    base = "SELECT data FROM daymark_entities WHERE workspace=? AND kind='task' AND archived=0 AND status<>'cancelled'"
+    args = [workspace]
+    if text.isascii() and text.isprintable() and '"' not in text and "\\" not in text:
+        # Stored JSON holds such text verbatim, so a substring test spares parsing every other task.
+        base += " AND instr(data, ?)>0"
+        args.append(text)
     try:
         rows = store.db.execute(
             base + " AND (json_extract(data,'$.metadata.\"daymark.intake\".source')=? "
             "OR json_extract(data,'$.values.source')=?)",
-            (workspace, text, text),
+            (*args, text, text),
         ).fetchall()
     except sqlite3.OperationalError as exc:
-        if "no such function: json_extract" not in str(exc):
+        if "no such function: json" not in str(exc):
             raise
-        rows = store.db.execute(base, (workspace,)).fetchall()
+        rows = store.db.execute(base, args).fetchall()
     return sorted(item["id"] for item in (json.loads(data) for (data,) in rows) if capture_source(item) == text)
 
 
 def triage_queue(store, workspace, *, now=None, scope=None, project=None):
     """The captures awaiting triage, oldest first: what to decide on, and how long each has waited.
 
-    Reads only. Each row is the identity of one capture (``id``, ``title``, ``project_id``,
+    A read. Each row is the identity of one capture (``id``, ``title``, ``project_id``,
     ``type``, ``source``, ``stage``, ``version``, ``created_at``) and ``age_days``, the whole days since capture.
     """
     now = normalize_now(now)
@@ -798,7 +899,7 @@ def triage_queue(store, workspace, *, now=None, scope=None, project=None):
         with store._transaction(write=False):
             if project is not None and store._project(workspace, project) is None:
                 raise DomainError("not_found", "Project not found")
-            rows = _untriaged_rows(store, workspace, scope, project)
+            rows = _untriaged(store, workspace, scope, project, records=True)
     return [
         {
             "id": item["id"],
@@ -817,7 +918,7 @@ def triage_queue(store, workspace, *, now=None, scope=None, project=None):
 
 def untriaged_count(store, workspace, scope=None) -> int:
     """How many captures await triage. The working views say this and nothing more about them."""
-    return len(_untriaged_rows(store, workspace, scope))
+    return parked_counts(store, workspace, scope)[1]
 
 
 def _instant(value):
@@ -995,8 +1096,7 @@ def agenda(store, workspace, *, now=None, days=7, scope=None, context=None, dead
             return out
         with store._transaction(write=False):
             if not deadlines:
-                out["banked"] = banked_count(store, workspace, scope)
-                out["untriaged"] = untriaged_count(store, workspace, scope)
+                out["banked"], out["untriaged"] = parked_counts(store, workspace, scope)
             shown = []
             for item in _task_fields(
                 store, workspace, statuses, fields, scope=scope, context=context, deadlines=deadlines
@@ -1313,8 +1413,7 @@ def orientation(store, workspace, *, now=None, owner=None, scope=None):
         if not _usable(store):
             return result
         with store._transaction(write=False):
-            result["banked"] = banked_count(store, workspace, scope)
-            result["untriaged"] = untriaged_count(store, workspace, scope)
+            result["banked"], result["untriaged"] = parked_counts(store, workspace, scope)
             links = _readiness_links(store, workspace)
             items = _task_fields(store, workspace, LIVE, _READY_FIELDS, scope=scope)
             eligible = (item for item in items if _count_for_summary(item, counts, now, owner, links))
@@ -1695,9 +1794,10 @@ def plan(store, workspace, project_id, *, now=None):
         result = _build(project, tasks, by_id, people, labels, goals, now)
         # Captures awaiting triage that sit on no stage have no lane. They are listed
         # apart, like proposals: not work yet, and never lost (decision A32).
+        waiting = set(_untriaged(store, workspace, project=project_id))
         result["untriaged"] = [
             t for t in sorted(tasks, key=lambda x: (x["created_at"], x["id"]))
-            if not t.get("stage") and _is_untriaged(store, workspace, t)
+            if not t.get("stage") and t["id"] in waiting
         ]
         result["cursor"] = store.head(workspace)
     return result

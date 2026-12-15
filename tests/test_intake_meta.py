@@ -59,7 +59,7 @@ def test_python_api_round_trips_and_survives_later_writes():
         tasks.triage(item["id"], accept=True)
         after = tasks.show("chat:70:5")["entity"]
         assert after["status"] == "open"
-        assert after["metadata"][views.INTAKE] == {"source": "chat:70:5", "meta": record["meta"]}
+        assert after["metadata"][views.INTAKE] == {"untriaged": False, "source": "chat:70:5", "meta": record["meta"]}
         # No provenance, no key.
         plain = tasks.intake("Buy sample bread", "bare")
         assert plain["metadata"][views.INTAKE] == {"untriaged": True}

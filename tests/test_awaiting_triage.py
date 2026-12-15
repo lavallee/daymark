@@ -86,7 +86,7 @@ def test_every_disposition_leaves_the_queue(tmp_path):
     assert tasks.triage(ids[1], dismiss=True)["status"] == "cancelled"
     # No icebox stage here: the item stays parked, and the decision is still recorded.
     iced = tasks.triage(ids[2], icebox=True)
-    assert iced["status"] == "parked" and iced["metadata"][views.INTAKE] == {}
+    assert iced["status"] == "parked" and iced["metadata"][views.INTAKE] == {"untriaged": False}
     assert [x["id"] for x in tasks.roadmap("bare")["triage"]] == [ids[3]]
     assert tasks.agenda()["untriaged"] == 1
     # A note is not a decision.
@@ -155,7 +155,10 @@ def test_the_definition_is_one_predicate():
     assert views.awaiting_triage({**base, "stage": "triage"})
     assert not views.awaiting_triage({**base, "stage": "icebox"}, created_parked=True)
     assert views.awaiting_triage({**base, "metadata": {views.INTAKE: {"untriaged": True}}})
-    assert not views.awaiting_triage({**base, "metadata": {views.INTAKE: {}}}, created_parked=True)
+    assert not views.awaiting_triage({**base, "metadata": {views.INTAKE: {"untriaged": False}}}, created_parked=True)
+    # A record that says nothing about triage, such as one a plugin rewrote, leaves it to the create event.
+    assert views.awaiting_triage({**base, "metadata": {views.INTAKE: {"source": "chat:70:5"}}}, created_parked=True)
+    assert not views.awaiting_triage({**base, "metadata": {views.INTAKE: {}}})
     assert not views.awaiting_triage({**base, "stage": "triage", "bank": {"since": "2026-01-01"}})
     assert not views.awaiting_triage({**base, "stage": "triage", "archived": True})
     assert not views.awaiting_triage({**base, "stage": "triage", "status": "open"})

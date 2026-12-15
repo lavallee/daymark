@@ -67,9 +67,12 @@ def test_every_source_read_resolves_an_intake_source():
         assert tasks.changes_since(SOURCE, version=1) == tasks.changes_since(item["id"], version=1)
         found = tasks.search(source=SOURCE)
         assert [x["id"] for x in found["items"]] == [item["id"]]
-        # Archived captures still answer, as kernel sources do.
+        # A label is an address for live work only: archived, it no longer answers by source.
         tasks.archive(item["id"])
-        assert tasks.show(source=SOURCE)["entity"]["archived"]
+        with pytest.raises(DomainError) as error:
+            tasks.show(source=SOURCE)
+        assert error.value.code == "not_found"
+        assert tasks.show(item["id"])["entity"]["archived"]
 
 
 def test_an_id_always_wins_over_a_source_of_the_same_text():
@@ -102,13 +105,27 @@ def test_more_than_one_match_is_refused_with_the_ids():
         # Both stay findable by text, and the triage list prints the source beside each ID.
         assert sorted(x["id"] for x in tasks.find("sample")) == ids
         assert [(x["id"], x["source"]) for x in tasks.triage_queue()] == [(first["id"], SOURCE), (second["id"], SOURCE)]
-        # A kernel source reference with the same text is one more match, not a silent winner.
-        owner = tasks.add("Filed from the same message", source="chat:70:9")
-        assert tasks.show(source="chat:70:9")["entity"]["id"] == owner["id"]
-        other = tasks.intake("Captured from the same message", "bare", source="chat:70:9")
-        with pytest.raises(DomainError) as error:
-            tasks.show(source="chat:70:9")
-        assert error.value.details[0] == "Matching IDs: " + ", ".join(sorted([owner["id"], other["id"]]))
+        # A dismissed capture stops matching, so the remaining one answers.
+        tasks.triage(second["id"], dismiss=True)
+        assert tasks.show(source=SOURCE)["entity"]["id"] == first["id"]
+
+
+def test_a_kernel_source_reference_wins_outright_over_any_label():
+    with closing(Store(":memory:")) as store:
+        tasks = workspace(store)
+        tasks.add("Sample ticket", source="gh:issue:1", id="tick")
+        tasks.add("Sample other", project="widget", id="oth")
+        tasks.edit("oth", values={"source": "gh:issue:1"})
+        tasks.intake("Captured from the same ticket", "bare", source="gh:issue:1")
+        for read in (lambda: tasks.show(source="gh:issue:1")["entity"]["id"], lambda: tasks.show("gh:issue:1")["entity"]["id"],
+                     lambda: tasks.brief(source="gh:issue:1")["id"],
+                     lambda: tasks.search(source="gh:issue:1")["items"][0]["id"]):
+            assert read() == "tick"
+        tasks.archive("oth")
+        assert tasks.show(source="gh:issue:1")["entity"]["id"] == "tick"
+        # The reference keeps answering for an archived owner, as it always has.
+        tasks.archive("tick")
+        assert tasks.show(source="gh:issue:1")["entity"]["id"] == "tick"
 
 
 def test_a_capture_from_an_earlier_release_resolves_through_its_project_field():

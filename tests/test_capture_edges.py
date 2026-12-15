@@ -1,0 +1,118 @@
+"""Edges of capture input and of the workspace boundary for the triage and source reads."""
+
+from __future__ import annotations
+
+from contextlib import closing
+
+import pytest
+from fastapi.testclient import TestClient
+
+from daymark import DomainError, Store, Tasks, cli, views
+from daymark.api import create_app
+
+
+def bare(store, workspace="default"):
+    tasks = Tasks(store, workspace, actor="sam")
+    tasks.project("Bare", id="bare")
+    return tasks
+
+
+@pytest.mark.parametrize("value", [10**400, -(10**400), 2**53, float("inf"), float("-inf")])
+def test_a_number_that_cannot_be_stored_exactly_is_an_ordinary_refusal(value):
+    with closing(Store(":memory:")) as store:
+        tasks = bare(store)
+        with pytest.raises(DomainError) as error:
+            tasks.intake("Sample", "bare", meta={"size": value})
+        assert error.value.code == "invalid" and tasks.triage_queue() == []
+
+
+def test_the_largest_exact_integer_is_kept():
+    with closing(Store(":memory:")) as store:
+        made = bare(store).intake("Sample", "bare", meta={"size": 2**53 - 1, "ok": True})
+        assert made["metadata"][views.INTAKE]["meta"] == {"ok": True, "size": 2**53 - 1}
+
+
+def test_a_source_is_trimmed_and_a_blank_one_is_refused():
+    with closing(Store(":memory:")) as store:
+        tasks = bare(store)
+        made = tasks.intake("Sample", "bare", source="  chat:70:5\n")
+        assert made["metadata"][views.INTAKE]["source"] == "chat:70:5"
+        assert tasks.show("chat:70:5")["entity"]["id"] == made["id"]
+        label = tasks.intake("Sample call", "bare", source="  support call ")
+        assert label["metadata"][views.INTAKE]["source"] == "support call"
+        for blank in ("", "   ", "\t\n", 7):
+            with pytest.raises(DomainError) as error:
+                tasks.intake("Sample", "bare", source=blank)
+            assert error.value.code == "invalid"
+        assert len(tasks.triage_queue()) == 2
+
+
+@pytest.mark.parametrize("source", [
+    "s" * 101 + ":kind:1",       # system over 100
+    "sys:" + "k" * 101 + ":1",   # kind over 100
+    "sys:kind:" + "i" * 501,     # ID over 500
+    "sys::1",                    # a missing part
+    ":kind:1",
+    "sys:kind:",
+])
+def test_a_source_shaped_like_an_address_must_be_resolvable(source):
+    with closing(Store(":memory:")) as store:
+        tasks = bare(store)
+        with pytest.raises(DomainError) as error:
+            tasks.intake("Sample", "bare", source=source)
+        assert error.value.code == "invalid" and "SYSTEM:KIND:ID" in str(error.value)
+        assert tasks.triage_queue() == []
+
+
+def test_an_address_at_the_limits_is_stored_and_resolves():
+    with closing(Store(":memory:")) as store:
+        tasks = bare(store)
+        source = "s" * 100 + ":" + "k" * 100 + ":" + "i" * 498
+        made = tasks.intake("Sample", "bare", source=source)
+        assert tasks.show(source=source)["entity"]["id"] == made["id"]
+
+
+@pytest.mark.parametrize("priority", ["0", "2"])
+def test_a_priority_without_an_id_is_refused_not_listed(tmp_path, capsys, priority):
+    db = str(tmp_path / "priority.sqlite3")
+    assert cli.main(["--db", db, "project", "add", "Bare", "--id", "bare"]) == 0
+    capsys.readouterr()
+    assert cli.main(["--db", db, "triage", "--priority", priority]) == 5
+    captured = capsys.readouterr()
+    assert captured.out == "" and "needs the ID" in captured.err
+
+
+def test_triage_and_source_reads_stay_inside_the_callers_workspace():
+    with closing(Store(":memory:")) as store:
+        one, two = bare(store, "one"), bare(store, "two")
+        first = one.intake("Sample milk", "bare", source="chat:70:5")
+        one.intake("Sample bread", "bare", source="chat:70:5")  # Ambiguous in workspace one only.
+        one.intake("Sample oats", "bare", source="chat:70:8")
+        assert two.triage_queue() == [] and two.agenda()["untriaged"] == 0
+        with pytest.raises(DomainError) as error:
+            two.show(source="chat:70:5")
+        assert error.value.code == "not_found"
+        mine = two.intake("Sample tea", "bare", source="chat:70:5")
+        assert two.show("chat:70:5")["entity"]["id"] == mine["id"]
+        app = create_app(store, {
+            "one-token": {"workspace": "one", "principal": "sam"},
+            "two-token": {"workspace": "two", "principal": "pat"},
+            "three-token": {"workspace": "three", "principal": "lee"},
+        })
+        with TestClient(app) as http:
+            def get(path, token, **params):
+                return http.get(path, params=params, headers={"Authorization": f"Bearer {token}"})
+
+            source = {"system": "chat", "kind": "70", "ref_id": "5"}
+            assert len(get("/v1/triage", "one-token").json()) == 3
+            assert [x["id"] for x in get("/v1/triage", "two-token").json()] == [mine["id"]]
+            assert get("/v1/triage", "three-token").json() == []
+            assert get("/v1/triage", "three-token", project="bare").status_code == 404
+            # Ambiguous where the two captures are; one answer next door; nothing in a third workspace.
+            assert get("/v1/source", "one-token", **source).status_code == 409
+            reply = get("/v1/source", "two-token", **source)
+            assert reply.status_code == 200 and reply.json()["entity"]["id"] == mine["id"]
+            assert get("/v1/source", "three-token", **source).status_code == 404
+            other = get("/v1/source", "two-token", system="chat", kind="70", ref_id="8")
+            assert other.status_code == 404 and first["id"] not in other.text
+            assert get("/v1/context", "two-token", entity_id="chat:70:8").status_code == 404
