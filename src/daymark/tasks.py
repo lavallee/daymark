@@ -972,12 +972,24 @@ class Tasks:
 
         if note:
             base = self._op_id(op)
-            retry = self._retry_context(op, "update", id)
-            if retry:  # Rebuilt from the record the first attempt read; the task has changed since.
-                return self._with_note(id, "update", build(retry["before"], retry), note, base, expected_version)
-            current = self.engine.get(*self._ws, id)
-            check(current)
-            return self._with_note(id, "update", build(current, None), note, base, expected_version)
+            for attempt in range(4):
+                retry = self._retry_context(op, "update", id)
+                if retry:  # Rebuilt from the record the first attempt read; the task has changed since.
+                    return self._with_note(id, "update", build(retry["before"], retry), note, base, expected_version)
+                current = self.engine.get(*self._ws, id)
+                check(current)
+                # The fields carry the whole metadata of this read, so the pair is guarded by its
+                # version. When another writer got in first the request is built again from a new
+                # read: sending these fields at a later version would undo what that writer wrote.
+                version = current["version"] if expected_version is None else expected_version
+                try:
+                    return self._with_note(id, "update", build(current, None), note, base, version)
+                except Exception as exc:
+                    stale = getattr(exc, "code", None) == "conflict" or getattr(exc, "status_code", None) == 409
+                    if not stale or expected_version is not None or attempt == 3:
+                        raise
+                    if self.engine.get(*self._ws, id)["version"] == current["version"]:
+                        raise  # Nothing changed underneath: a refusal, not a race.
         return self._act(id, "update", build=build, op=op, expected_version=expected_version,
                          review_token=review_token)
 
