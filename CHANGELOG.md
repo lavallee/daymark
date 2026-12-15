@@ -19,7 +19,10 @@ Read these before upgrading a script or a client:
 - `roadmap P` text: the counts line gains `no horizon: N` between `later` and
   `icebox`, and there are "No horizon" and "Proposed" sections. `plan P` JSON
   gains an `unstaged` list, and its `untriaged` rows are now compact like its other
-  rows: no default or empty fields, and over MCP no notes (`show ID` has them).
+  rows: no default, empty or bookkeeping fields (`created_at` included), dates and
+  notes as text, and over MCP no description, notes or metadata.
+  `triage --project P --json` has each capture's source and creation time, and
+  `show ID` has the rest.
 - `bank list` and `bank pick` exit 6 (`no_database`) where no database exists.
   They used to print "Nothing banked here." and create the file.
 - A retry of `triage ID --bank` under the same `--op` with another recheck date,
