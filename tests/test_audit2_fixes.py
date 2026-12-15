@@ -273,3 +273,23 @@ def test_a_disposition_that_had_only_its_note_to_write_still_replays():
         assert store.head("default") == head
         with pytest.raises(DomainError):
             tasks.triage(item["id"], icebox=True, note="Sample note", op="y5")
+
+
+# -- the same bank without its note is another request
+
+@pytest.mark.parametrize("project", ["bare", "widget"])
+def test_bank_retried_without_its_note_is_a_conflict(project):
+    with closing(Store(":memory:")) as store:
+        tasks = workspace(store)
+        capture = tasks.intake("Sample idea", project)
+        first = tasks.bank(capture["id"], note="Sample reason", op="x4")
+        head = store.head("default")
+        with pytest.raises(DomainError) as error:
+            tasks.bank(capture["id"], op="x4")
+        assert error.value.code == "conflict" and store.head("default") == head
+        assert tasks.bank(capture["id"], note="Sample reason", op="x4") == first
+        # And the other way round, as before.
+        plain = tasks.bank(capture["id"], op="x5")
+        with pytest.raises(DomainError):
+            tasks.bank(capture["id"], note="Sample reason", op="x5")
+        assert tasks.bank(capture["id"], op="x5") == plain

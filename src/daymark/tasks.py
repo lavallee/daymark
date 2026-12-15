@@ -993,6 +993,9 @@ class Tasks:
                         raise
                     if self.engine.get(*self._ws, id)["version"] == current["version"]:
                         raise  # Nothing changed underneath: a refusal, not a race.
+        if op is not None and self._retry_context(str(uuid.uuid5(uuid.NAMESPACE_URL, "daymark:note:" + op)), "note", id):
+            # As ``_with_note`` refuses it for the other verbs: the same request has its note.
+            raise DomainError("conflict", "Operation ID belongs to a request with a note")
         return self._act(id, "update", build=build, op=op, expected_version=expected_version,
                          review_token=review_token)
 
