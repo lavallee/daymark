@@ -270,7 +270,8 @@ In MCP, pass `forecast=skip` or `forecast=done` to `daymark_view` with
   person-move tasks and delegated tasks in `to_do`. The task section resolves a
   person or actor by ID, name, alias, or messaging principal ignoring case. It
   includes their assigned tasks, unassigned tasks in projects they lead, and
-  tasks delegated to them. Tasks in `to_answer` appear there once.
+  tasks delegated to them. An agent also sees tasks assigned to it that have no
+  delegate and no move set or `--move agent`. Tasks in `to_answer` appear there once.
   Messages include questions to answer, answers to your questions, ready
   follow-ups, and notes that mention `@NAME` with `--after CURSOR`. Use
   `--count` to start a turn only when `waking` is above zero.

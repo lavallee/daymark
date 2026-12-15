@@ -1488,7 +1488,7 @@ class Tasks:
                 return events, cursor, head, False
         return events, cursor, head, cursor < head
 
-    def _inbox_to_do(self, name, now, questions, *, actor_entity=None):
+    def _inbox_to_do(self, name, now, questions, *, actor_entity=None, followups=()):
         assignee = actor_entity["id"] if actor_entity else self._person(name, inbox=True)
         if assignee is None:
             return []
@@ -1506,6 +1506,7 @@ class Tasks:
                 return None
 
         leads = {}
+        doer = bool(actor_entity) and actor_entity.get("actor_type") == "agent"
 
         def for_person(task):
             if task["assignee_id"] is not None:
@@ -1529,7 +1530,13 @@ class Tasks:
                 # Rev-projected answer commitments live in workspace "rev" with metadata.rev
                 if self.workspace == "rev" and (task.get("metadata") or {}).get("rev"):
                     return True
-            return task.get("delegate_id") == assignee and task["next_move"] in (None, "agent")
+            if task["next_move"] not in (None, "agent"):
+                return False
+            if task.get("delegate_id") is not None:
+                return task["delegate_id"] == assignee
+            # A35: with no delegate, an agent that is the assignee is also the doer.
+            return (doer and task["assignee_id"] == assignee and task["id"] not in followups
+                    and not coordination.open_question(task))
 
         candidates = (task for task in tasks.values() if for_actor_todo(task))
         return views.inbox_ready(candidates, tasks.values(), lookup, now, name)
@@ -1541,7 +1548,8 @@ class Tasks:
         Standing items need no cursor: questions put to ``name``, answers to
         questions ``name`` asked that nobody has acted on, and follow-ups for
         ``name`` that are ready, plus ready person-move tasks assigned to them
-        or inherited from projects they lead (and tasks delegated to them).
+        or inherited from projects they lead, tasks delegated to them, and, for
+        an agent, tasks assigned to it that have no delegate (A35).
         Mentions of ``@name`` in notes are read from the event log after ``after``;
         without it they are not scanned and the returned cursor is the newest event,
         to save for the next read.
@@ -1586,7 +1594,8 @@ class Tasks:
                            **({"grant_scope": asked(x)["grant_scope"]} if asked(x).get("grant_scope") else {})}
                           for x in to_answer],
             "to_do": [{**task, "key": f"t:{self.workspace}:{task['id']}"}
-                      for task in lean(self._inbox_to_do(name, now, {x["id"] for x in to_answer}, actor_entity=actor_entity))],
+                      for task in lean(self._inbox_to_do(name, now, {x["id"] for x in to_answer}, actor_entity=actor_entity,
+                                                         followups={x["id"] for x in followups}))],
             "answered": [{**{k: x[k] for k in ("id", "title", "version")},
                           "key": f"a:{self.workspace}:{x['id']}:{asked(x).get('id', '')}",
                           "question": asked(x)["text"], "answer": asked(x)["answer"]} for x in answered],
