@@ -2820,8 +2820,17 @@ class Tasks:
         if not reason_note:
             return self._act(id, "update", build=changes, op=op)
         retry = self._triage_retry(op, id)
-        if retry == "note":
-            return self.note(id, reason_note, op=op)  # The first attempt had nothing but the note to write.
+        if retry and retry.get("noted"):
+            # The operation recorded a note and nothing else. That is this request only if the
+            # disposition had nothing to write on the record the note was added to; otherwise
+            # replaying the note would report a disposition that was never made.
+            try:
+                nothing_else = not changes(retry["before"], None)
+            except DomainError:
+                nothing_else = False  # A disposition that record would have refused wrote no note either.
+            if not nothing_else:
+                raise DomainError("conflict", "Operation ID reused with a different request")
+            return self.note(id, reason_note, op=op)
         if retry:
             # A replay rebuilds the request from the record the first attempt read, as the
             # disposition without a note does; the task as it is now would give another request.
@@ -2834,8 +2843,8 @@ class Tasks:
         return self.note(id, reason_note, op=op)
 
     def _triage_retry(self, op, id):
-        """The receipt of a noted disposition already recorded under ``op``: its update, or
-        ``"note"`` when the note was all it wrote. None when the operation is new."""
+        """The receipt of a noted disposition already recorded under ``op``: its update, or the
+        note's own receipt marked ``noted`` when a note is all the operation wrote. None when new."""
         if op is None:
             return None
         try:
@@ -2851,7 +2860,7 @@ class Tasks:
                 raise exc from None
             if not noted:
                 raise
-            return "note"
+            return {**noted, "noted": True}
 
     def _capture_decided(self, current, retry):
         """The metadata change that records a decision on a capture awaiting one, or nothing.

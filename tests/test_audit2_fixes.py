@@ -237,3 +237,39 @@ def test_roadmap_text_lists_parked_work_that_is_not_awaiting_triage(tmp_path, ca
         assert "no horizon: 0" in render.roadmap_text(older)
     assert cli.main(["--db", db, "roadmap", "widget"]) == 0
     assert "No horizon (3):" in capsys.readouterr().out
+
+
+# -- a note recorded under the operation is not a disposition
+
+@pytest.mark.parametrize("project", ["bare", "widget"])
+@pytest.mark.parametrize("first", ["triage note", "note"])
+@pytest.mark.parametrize("chosen", [{"accept": True}, {"icebox": True}, {"dismiss": True}, {"bank": True},
+                                    {"priority": 2}], ids=lambda c: next(iter(c)))
+def test_a_disposition_under_an_operation_that_recorded_only_a_note_is_a_conflict(project, first, chosen):
+    with closing(Store(":memory:")) as store:
+        tasks = workspace(store)
+        capture = tasks.intake("Sample idea", project)
+        if first == "note":
+            tasks.note(capture["id"], "Sample note", op="y5")
+        else:
+            tasks.triage(capture["id"], note="Sample note", op="y5")
+        head, before = store.head("default"), tasks.show(capture["id"])["entity"]
+        with pytest.raises(DomainError) as error:
+            tasks.triage(capture["id"], note="Sample note", op="y5", **chosen)
+        assert error.value.code == "conflict"
+        assert store.head("default") == head and tasks.show(capture["id"])["entity"] == before
+        assert capture["id"] in [x["id"] for x in tasks.triage_queue()]  # still undecided, and it says so
+
+
+def test_a_disposition_that_had_only_its_note_to_write_still_replays():
+    with closing(Store(":memory:")) as store:
+        tasks = workspace(store)
+        item = tasks.add("Sample open work", project="bare")  # open, never captured: accept writes nothing
+        first = tasks.triage(item["id"], accept=True, note="Sample note", op="y5")
+        tasks.park(item["id"])
+        head = store.head("default")
+        assert tasks.triage(item["id"], accept=True, note="Sample note", op="y5") == first
+        assert tasks.triage(item["id"], note="Sample note", op="y5") == first  # the same single write
+        assert store.head("default") == head
+        with pytest.raises(DomainError):
+            tasks.triage(item["id"], icebox=True, note="Sample note", op="y5")
