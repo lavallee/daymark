@@ -1306,6 +1306,9 @@ def roadmap_text(data: dict) -> str:
             meta = [x for x in (c.get("type"), c.get("impact"), c.get("area"), c.get("source")) if x]
             suffix = f"  [{', '.join(meta)}]" if meta else ""
             lines.append(f"  {c['id']}  {c['title']}{suffix}")
+    if data.get("proposed"):  # Not in the triage queue: a person accepts or dismisses a proposal.
+        lines.append(f"Proposed ({len(data['proposed'])}):")
+        lines.extend(f"  {c['id']}  {c['title']}" for c in data["proposed"])
     return "\n".join(lines)
 
 
