@@ -4,12 +4,12 @@
 
 - Docs: https://lavallee.github.io/daymark/
 - Repo: https://github.com/lavallee/daymark
-- Current tagged release: `v0.14.0` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
+- Current tagged release: `v0.14.1` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
 
 ## Install
 
 ```sh
-uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.14.0"
+uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.14.1"
 # Once published to PyPI:
 # uvx --from daymark-core daymark --version
 # uv tool install daymark-core

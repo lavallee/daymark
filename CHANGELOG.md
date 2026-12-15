@@ -4,6 +4,47 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+## [0.14.1] — 2026-12-15
+
+Work handed over must arrive, and a retry must not change the answer. No
+stored-schema change: 0.14.0 and 0.14.1 read and write the same database.
+
+Read these before upgrading a script or a client:
+
+- `roadmap P` JSON: `triage` and `health.triage_count` hold only captures
+  awaiting triage. Proposals moved from `triage` to a new `proposed` list
+  (`health.proposed_count`). Other parked tasks moved from `triage` to their
+  horizon, or to `horizons.unassigned`. No key was removed.
+- `bank list` and `bank pick` exit 6 (`no_database`) where no database exists.
+  They used to print "Nothing banked here." and create the file.
+- A retry of `triage ID --bank` under the same `--op` with another recheck date,
+  or none, is a `conflict`. It used to return the first result whatever it asked.
+- An agent may find more in its `inbox` after the upgrade; see the first fix.
+
+Fixes:
+
+- `inbox --for AGENT` left out ready work assigned to the agent unless it was
+  also delegated, while `show` named that agent as the one to move. An agent now
+  sees ready tasks assigned to it that have no delegate and no move set or
+  `--move agent` (decision A35). A person's inbox is unchanged, and a delegated
+  task still goes only to its delegate.
+- `bank ID` on a capture awaiting triage is recorded as a decision, as
+  `triage ID --bank` already was, so the capture does not return to the queue
+  when it is later resumed and parked (decision A36). A capture banked with
+  `bank ID` under 0.14.0 is not repaired until it is next decided.
+- `roadmap P` counted every parked task as Triage. Its Triage section is now the
+  list `triage --project P` prints. The text view also prints "No horizon (N)",
+  which lists every task with no horizon; it had never printed those that were
+  not parked.
+- `bank ID --op X` conflicted with itself on every retry. It now replays.
+- `triage ID` with `--note` or `--duplicate-of` conflicted with itself on a retry
+  under the same `--op`. It now replays, also for an operation 0.14.0 recorded.
+- `triage ID --bank` under an operation ID that recorded a different write failed
+  with an internal error (exit 1). It is a `conflict` (exit 4).
+- `bank list` and `bank pick` opened the database for writing.
+
+Known: `bank keep ID --op X` still does not replay.
+
 ## [0.14.0] — 2026-12-14
 
 Captured work must be findable.
