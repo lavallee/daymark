@@ -115,3 +115,84 @@ def test_bank_with_a_note_and_an_explicit_version_conflicts_instead_of_rebuildin
         stored = tasks.show(capture["id"])["entity"]
         assert error.value.code == "conflict" and fired
         assert stored["bank"] is None and stored["notes"] == [] and stored["metadata"]["sample.plugin"] == 1
+
+
+# -- an operation ID recorded by another kind of write is a conflict, never a crash or a false success
+
+def cli_run(db, capsys, *argv):
+    from daymark import cli
+
+    status = cli.main(["--db", db, "--as", "sam", *argv])
+    captured = capsys.readouterr()
+    return status, captured.out + captured.err
+
+
+FIRST_WRITES = {
+    "edit": lambda tasks, id, op: tasks.edit(id, title="Sample renamed", op=op),
+    "park": lambda tasks, id, op: tasks.park(id, op=op),
+    "note": lambda tasks, id, op: tasks.note(id, "Sample note", op=op),
+    "triage accept": lambda tasks, id, op: tasks.triage(id, accept=True, op=op),
+    "triage accept, noted": lambda tasks, id, op: tasks.triage(id, accept=True, note="Sample note", op=op),
+}
+BANKING = {
+    "bank": lambda tasks, id, op: tasks.bank(id, op=op),
+    "bank, noted": lambda tasks, id, op: tasks.bank(id, note="Sample note", op=op),
+    "bank with a date": lambda tasks, id, op: tasks.bank(id, recheck_after="2031-01-01", op=op),
+    "triage bank": lambda tasks, id, op: tasks.triage(id, bank=True, op=op),
+    "triage bank, noted": lambda tasks, id, op: tasks.triage(id, bank=True, note="Sample note", op=op),
+}
+
+
+@pytest.mark.parametrize("project", ["bare", "widget"])
+@pytest.mark.parametrize("first", sorted(FIRST_WRITES))
+@pytest.mark.parametrize("second", sorted(BANKING))
+def test_banking_under_an_operation_that_recorded_another_write_is_a_conflict(project, first, second):
+    with closing(Store(":memory:")) as store:
+        tasks = workspace(store)
+        capture = tasks.intake("Sample idea", project)
+        if first == "park":
+            tasks.resume(capture["id"])
+        FIRST_WRITES[first](tasks, capture["id"], "shared")
+        head, before = store.head("default"), tasks.show(capture["id"])["entity"]
+        with pytest.raises(DomainError) as error:
+            BANKING[second](tasks, capture["id"], "shared")
+        assert error.value.code == "conflict"
+        assert store.head("default") == head and tasks.show(capture["id"])["entity"] == before
+
+
+def test_the_same_reuse_is_exit_4_from_the_command_line_and_over_http(tmp_path, capsys):
+    from fastapi.testclient import TestClient
+
+    from daymark import Client
+    from daymark.api import create_app
+    from daymark.errors import ClientError
+
+    db = str(tmp_path / "reuse.sqlite3")
+    assert cli_run(db, capsys, "project", "add", "Bare", "--id", "bare")[0] == 0
+    for index, (first, second) in enumerate((
+        (["edit", "ID", "--title", "Sample renamed"], ["bank", "ID"]),
+        (["park", "ID"], ["bank", "ID"]),
+        (["park", "ID"], ["bank", "ID", "--note", "Sample note"]),
+        (["triage", "ID", "--accept"], ["triage", "ID", "--bank", "--note", "Sample note"]),
+        (["triage", "ID", "--accept"], ["triage", "ID", "--bank"]),
+    )):
+        id = f"t{index}"
+        assert cli_run(db, capsys, "add", "Sample work", "--project", "bare", "--id", id)[0] == 0
+        if first[0] == "triage":
+            assert cli_run(db, capsys, "park", id)[0] == 0
+        assert cli_run(db, capsys, *[id if x == "ID" else x for x in first], "--op", f"y{index}")[0] == 0
+        status, said = cli_run(db, capsys, *[id if x == "ID" else x for x in second], "--op", f"y{index}")
+        assert status == 4 and "conflict" in said and "Traceback" not in said, (first, second, said)
+
+    with closing(Store(":memory:")) as store:
+        local = workspace(store)
+        local.add("Sample work", project="bare", id="remote")
+        app = create_app(store, {"token": {"workspace": "default", "principal": "sam"}})
+        with TestClient(app) as http, Client("http://testserver", "token", transport=http._transport) as client:
+            remote = Tasks(client, "default")
+            remote.edit("remote", title="Sample renamed", op="y1")
+            for banking in BANKING.values():
+                with pytest.raises((DomainError, ClientError)) as error:
+                    banking(remote, "remote", "y1")
+                assert getattr(error.value, "code", None) == "conflict" or getattr(error.value, "status_code", None) == 409
+        assert local.show("remote")["entity"]["bank"] is None

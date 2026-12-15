@@ -923,7 +923,10 @@ class Tasks:
             # The first request is rebuilt from its result. The kernel stamps ``since`` on a request
             # that carries none, and only a keep of a record that had one carries it; sending the
             # stamp back would be another request. Asking for something else is one too.
-            stored = retry["result"]["bank"]
+            stored = retry["result"].get("bank")
+            if not isinstance(stored, dict):
+                # The operation is recorded, and it banked nothing: an edit, a park, another disposition.
+                raise DomainError("conflict", "Operation ID reused with a different request")
             when = prev.get("recheck_after")
             if recheck_after is not None:
                 when = parse_when(recheck_after, self.timezone, self._now)
