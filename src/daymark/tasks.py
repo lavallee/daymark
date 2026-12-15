@@ -918,9 +918,24 @@ class Tasks:
 
     def _bank_record(self, current, retry, *, recheck_after=None, about=None, keep=False):
         """The bank record for ``current``: what it watches now, plus an optional recheck date."""
-        if retry:
-            return retry["result"]["bank"]
         prev = current.get("bank") or {}
+        if retry:
+            # The first request is rebuilt from its result. The kernel stamps ``since`` on a request
+            # that carries none, and only a keep of a record that had one carries it; sending the
+            # stamp back would be another request. Asking for something else is one too.
+            stored = retry["result"]["bank"]
+            when = prev.get("recheck_after")
+            if recheck_after is not None:
+                when = parse_when(recheck_after, self.timezone, self._now)
+                if when and stored.get("recheck_after") and when["expression"] and (
+                    when["expression"], when["timezone"]
+                ) == (stored["recheck_after"].get("expression"), stored["recheck_after"].get("timezone")):
+                    when = stored["recheck_after"]  # The same relative date resolves as it first did.
+            kept = list(prev.get("about", [])) if about is None else list(dict.fromkeys(about))
+            if when != stored.get("recheck_after") or kept != stored.get("about"):
+                raise DomainError("conflict", "Operation ID reused with a different request")
+            carried = keep and prev.get("since")
+            return {k: v for k, v in stored.items() if carried or k != "since"}
         kept = list(prev.get("about", [])) if about is None else list(dict.fromkeys(about))
         for ref in kept:
             if ref == current["id"]:
@@ -955,6 +970,9 @@ class Tasks:
 
         if note:
             base = self._op_id(op)
+            retry = self._retry_context(op, "update", id)
+            if retry:  # Rebuilt from the record the first attempt read; the task has changed since.
+                return self._with_note(id, "update", build(retry["before"], retry), note, base, expected_version)
             current = self.engine.get(*self._ws, id)
             check(current)
             return self._with_note(id, "update", build(current, None), note, base, expected_version)
