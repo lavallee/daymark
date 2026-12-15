@@ -2242,13 +2242,16 @@ def roadmap_from_plan(p: dict) -> dict:
     perf_items = 0
     active_by_parent: dict[str, int] = {}
 
+    # Triage is the triage queue and nothing else (decisions A32, A36). A proposal waits for a
+    # person's accept or dismiss, which is another decision, so it is listed apart.
+    proposed_items: list[dict] = []
     for t in proposed_list:
         card = _roadmap_card(t, parent_titles, milestone_titles)
         card["stage"] = "proposed"
-        triage_items.append(card)
+        proposed_items.append(card)
 
     untriaged = {t["id"] for t in p.get("untriaged", [])}
-    for t in p.get("untriaged", []):  # Captured on a project with no triage stage.
+    for t in p.get("untriaged", []):  # Captured and undecided, on no stage of its own.
         triage_items.append(_roadmap_card(t, parent_titles, milestone_titles))
 
     for t in tasks_list:
@@ -2269,7 +2272,10 @@ def roadmap_from_plan(p: dict) -> dict:
             active_by_parent[t["parent_id"]] = active_by_parent.get(t["parent_id"], 0) + 1
         if t["status"] == "completed" or stage == "shipped":
             horizons["shipped"].append(card)
-        elif stage == "triage":
+        elif awaiting_triage(t):
+            # Put in the triage stage and still there. A parked task with no stage of its own only
+            # reads as the board's first parked lane, which on a product board is Triage: work a
+            # person shelved, or a capture already decided, is not waiting for a decision.
             triage_items.append(card)
         else:
             h = card["horizon"]
@@ -2320,6 +2326,7 @@ def roadmap_from_plan(p: dict) -> dict:
             "description": project.get("description"),
         },
         "triage": triage_items,
+        "proposed": proposed_items,
         "horizons": horizons,
         "initiatives": initiatives,
         "releases": p.get("milestones", []),
@@ -2328,6 +2335,7 @@ def roadmap_from_plan(p: dict) -> dict:
         "fields": p.get("fields", []),
         "health": {
             "triage_count": len(triage_items),
+            "proposed_count": len(proposed_items),
             "now_count": len(horizons["now"]),
             "next_count": len(horizons["next"]),
             "later_count": len(horizons["later"]),

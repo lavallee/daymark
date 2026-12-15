@@ -915,6 +915,8 @@ def _simple_write(args):
         return args.action == "close" and bool(args.record)
     if args.command == "triage":
         return args.id is not None  # Without an ID it is a read: it lists what awaits triage.
+    if args.command == "bank":
+        return args.words not in (["list"], ["pick"])  # Listing and picking read; they claim nothing.
     return hasattr(args, "op")
 
 
