@@ -1276,7 +1276,7 @@ def goals_text(view: dict) -> str:
 NO_HORIZON_LIMIT = 50
 
 
-def roadmap_text(data: dict) -> str:
+def roadmap_text(data: dict, *, mcp: bool = False) -> str:
     """Concise text rendering of a product roadmap: health, triage queue, releases, initiatives, horizons."""
     proj = data["project"]
     h = data["health"]
@@ -1315,7 +1315,8 @@ def roadmap_text(data: dict) -> str:
                 suffix = f"  [{', '.join(meta)}]" if meta else ""
                 lines.append(f"  {c['id']}  {c['title']}{suffix}")
             if len(shown) < len(items):
-                lines.append(f"  and {len(items) - len(shown)} more: daymark plan {proj['id']}")
+                rest = f'daymark_view {{"view":"plan","id":"{proj["id"]}"}}' if mcp else f"daymark plan {proj['id']}"
+                lines.append(f"  and {len(items) - len(shown)} more: {rest}")
     if data["triage"]:
         lines.append(f"Triage ({len(data['triage'])}):")
         for c in data["triage"]:

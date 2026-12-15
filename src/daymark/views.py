@@ -2221,7 +2221,7 @@ def roadmap_from_plan(p: dict) -> dict:
     container_types = {t["id"] for t in p.get("types", []) if t.get("container")}
     tasks_list = [t for t in p.get("tasks", []) if not t.get("bank")]  # The bank is not a roadmap lane.
     proposed_list = p.get("proposed", [])
-    all_by_id = {t["id"]: t for t in [*tasks_list, *proposed_list]}
+    all_by_id = {t["id"]: t for t in [*tasks_list, *proposed_list, *p.get("untriaged", ()), *p.get("unstaged", ())]}
     raw_parents = p.get("parents") or {}
     if isinstance(raw_parents, dict):
         parents_iter = [

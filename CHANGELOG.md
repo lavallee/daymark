@@ -14,10 +14,12 @@ Read these before upgrading a script or a client:
 - `roadmap P` JSON: `triage` and `health.triage_count` hold only captures
   awaiting triage. Proposals moved from `triage` to a new `proposed` list
   (`health.proposed_count`). Other parked tasks moved from `triage` to their
-  horizon, or to `horizons.unassigned`. No key was removed.
+  horizon, or to `horizons.unassigned`. An initiative with nothing in it, which was
+  in no list, is now under a horizon and in its count. No key was removed.
 - `roadmap P` text: the counts line gains `no horizon: N` between `later` and
   `icebox`, and there are "No horizon" and "Proposed" sections. `plan P` JSON
-  gains an `unstaged` list.
+  gains an `unstaged` list, and its `untriaged` rows are now compact like its other
+  rows: no default or empty fields, and over MCP no notes (`show ID` has them).
 - `bank list` and `bank pick` exit 6 (`no_database`) where no database exists.
   They used to print "Nothing banked here." and create the file.
 - A retry of `triage ID --bank` under the same `--op` with another recheck date,

@@ -292,7 +292,7 @@ config P`) and work inside it.
 | Command | Answers |
 | --- | --- |
 | `daymark projects` | Every project: done, overdue, blocked, date span, milestones, field totals. |
-| `daymark plan P` | The board: each stage with its tasks in order, dates, owners, types, values, milestone and parent; then outside blockers, date conflicts and warnings. |
+| `daymark plan P` | The board: each stage with its tasks in order, dates, owners, types, values, milestone and parent; then proposals, captures awaiting triage, work on no stage (`unstaged`: parked, on a board with no parked stage), outside blockers, date conflicts and warnings. |
 | `daymark plan P --by milestone\|type\|parent\|assignee\|FIELD` | The same tasks grouped another way. |
 | `daymark plan P --tree` / `daymark tree ID [--depth N]` | The hierarchy: epics and what is under them. |
 | `daymark goals` / `daymark goal show G` | Goals with progress across their projects and tasks, and what is at risk. |

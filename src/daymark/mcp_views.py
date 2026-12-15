@@ -20,7 +20,8 @@ def _plan_data(view, by, now):
         **view,
         "project": _summary(view["project"], now),
         "tasks": [card(x) for x in view["tasks"]],
-        "proposed": [_summary(x, now) for x in view["proposed"]],
+        # Lists an older server may not send.
+        **{key: [_summary(x, now) for x in view[key]] for key in ("proposed", "untriaged", "unstaged") if key in view},
     }
     if by:
         data["groups"] = [
@@ -201,7 +202,7 @@ def read_view(tasks, args, *, read_only=False):
 
     if view == "roadmap":
         data = tasks.roadmap(args["id"])
-        return StructuredView(data) if structured else render.roadmap_text(data)
+        return StructuredView(data) if structured else render.roadmap_text(data, mcp=True)
 
     if view == "handoff":
         project_id = args.get("project")

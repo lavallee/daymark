@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import closing
 
 import pytest
 
-from daymark import DomainError, Store, Tasks, render
+from daymark import DomainError, Store, Tasks, cli, render
+from daymark.mcp_views import read_view
 
 
 def workspace(store):
@@ -101,3 +103,40 @@ def test_bank_refuses_an_operation_id_that_is_not_text():
         tasks.add("Sample", id="s")
         with pytest.raises(DomainError):
             tasks.bank("s", op=5)
+
+
+def test_plan_lists_without_a_lane_are_shaped_like_its_other_rows(tmp_path, capsys):
+    path = str(tmp_path / "t.sqlite3")
+    with closing(Store(path)) as store:
+        tasks = workspace(store)
+        tasks.add("Sample shelved work", project="bare", id="shelved")
+        tasks.park("shelved")
+        capture = tasks.intake("Sample capture", "bare")["id"]
+        for item in ("shelved", capture):
+            tasks.note(item, "sample note body")
+        data = read_view(tasks, {"view": "plan", "id": "bare", "json": True}).data
+    assert cli.main(["--db", path, "plan", "bare", "--json"]) == 0
+    for view in (data, json.loads(capsys.readouterr().out)):
+        assert [x["id"] for x in view["unstaged"]] == ["shelved"]
+        assert [x["id"] for x in view["untriaged"]] == [capture]
+        for row in (*view["unstaged"], *view["untriaged"]):
+            assert "created_at" not in row and "depends_on" not in row  # Compact, not the stored record.
+    assert "sample note body" not in json.dumps(data)  # MCP summaries leave notes to `show`.
+
+
+def test_a_parked_parent_keeps_its_title_under_initiatives():
+    with closing(Store(":memory:")) as store:
+        tasks = workspace(store)
+        tasks.add("Sample epic", project="bare", id="ep")
+        tasks.add("Sample child", project="bare", parent="ep")
+        tasks.park("ep")
+        assert [x["title"] for x in tasks.roadmap("bare")["initiatives"]] == ["Sample epic"]
+
+
+def test_the_cut_line_over_mcp_names_the_mcp_view():
+    with closing(Store(":memory:")) as store:
+        tasks = workspace(store)
+        for n in range(render.NO_HORIZON_LIMIT + 1):
+            tasks.add(f"Sample {n}", project="bare")
+        text = render.roadmap_text(tasks.roadmap("bare"), mcp=True)
+        assert 'and 1 more: daymark_view {"view":"plan","id":"bare"}' in text

@@ -1364,7 +1364,8 @@ def _simple(args, engine) -> int:
             **view,
             "project": render.compact(view["project"]),
             "tasks": [{**render.compact(x), "plan": x["plan"]} for x in view["tasks"]],
-            "proposed": [render.compact(x) for x in view["proposed"]],
+            # Lists an older server may not send.
+            **{key: [render.compact(x) for x in view[key]] for key in ("proposed", "untriaged", "unstaged") if key in view},
         }
         text = (
             render.tree_text(tasks.tree(args.project, 10))
