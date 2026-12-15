@@ -15,6 +15,9 @@ Read these before upgrading a script or a client:
   awaiting triage. Proposals moved from `triage` to a new `proposed` list
   (`health.proposed_count`). Other parked tasks moved from `triage` to their
   horizon, or to `horizons.unassigned`. No key was removed.
+- `roadmap P` text: the counts line gains `no horizon: N` between `later` and
+  `icebox`, and there are "No horizon" and "Proposed" sections. `plan P` JSON
+  gains an `unstaged` list.
 - `bank list` and `bank pick` exit 6 (`no_database`) where no database exists.
   They used to print "Nothing banked here." and create the file.
 - A retry of `triage ID --bank` under the same `--op` with another recheck date,
@@ -32,10 +35,17 @@ Fixes:
   `triage ID --bank` already was, so the capture does not return to the queue
   when it is later resumed and parked (decision A36). A capture banked with
   `bank ID` under 0.14.0 is not repaired until it is next decided.
-- `roadmap P` counted every parked task as Triage. Its Triage section is now the
-  list `triage --project P` prints. The text view also prints "No horizon (N)",
-  which lists every task with no horizon; it had never printed those that were
-  not parked.
+- On a product project, `roadmap P` showed work a person had parked under Triage.
+  Its Triage section is now the list `triage --project P` prints, captured
+  initiatives included.
+- `roadmap P` and `plan P` left out parked work on a project with no parked
+  stage, and the roadmap text left out every task with no horizon, accepted
+  captures among them, and initiatives with nothing in them. The roadmap now
+  lists each live task that is not banked. Its "No horizon" section prints the
+  first 50 and says how many more `plan P` has; `--json` has them all.
+- `bank ID --note` could put a task back to parked when someone finished,
+  cancelled or archived it at the same moment, and could drop a recheck date set
+  at the same moment. It now reads again and refuses or keeps them.
 - `bank ID --op X` conflicted with itself on every retry. It now replays.
 - `triage ID` with `--note` or `--duplicate-of` conflicted with itself on a retry
   under the same `--op`. It now replays, also for an operation 0.14.0 recorded.

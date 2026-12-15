@@ -1575,14 +1575,16 @@ def _build(project, tasks, by_id, people, labels, goals, now):
     tasks = [t for t in tasks if not (t.get("bank") and t["status"] == "parked")]
     members = {t["id"]: t for t in tasks}
     person_ids = {p["id"] for p in people}
-    cards, proposed, off_board = [], [], 0
+    cards, proposed, unstaged, off_board = [], [], [], 0
     for task in tasks:
         if task["status"] == "proposed":
             proposed.append(task)
             continue
         stage = plans.resolve_stage(task, board)
         if stage is None:
-            off_board += 1  # Cancelled, on a board with no cancelled stage.
+            off_board += 1  # Its status has no stage on this board.
+            if task["status"] in (*LIVE_WORK, "parked"):
+                unstaged.append(task)  # Still work, so it is listed apart rather than lost (A36).
             continue
         live = task["status"] in LIVE_WORK
         cards.append(
@@ -1733,6 +1735,7 @@ def _build(project, tasks, by_id, people, labels, goals, now):
         "fields": project["fields"],
         "tasks": cards,
         "proposed": proposed,
+        "unstaged": unstaged,
         "dependencies": edges,
         "external_dependencies": external,
         "dependency_conflicts": conflicts,
@@ -1811,6 +1814,7 @@ def plan(store, workspace, project_id, *, now=None):
             t for t in sorted(tasks, key=lambda x: (x["created_at"], x["id"]))
             if not t.get("stage") and t["id"] in waiting
         ]
+        result["unstaged"] = [t for t in result["unstaged"] if t["id"] not in waiting]
         result["cursor"] = store.head(workspace)
     return result
 
@@ -2254,11 +2258,24 @@ def roadmap_from_plan(p: dict) -> dict:
     for t in p.get("untriaged", []):  # Captured and undecided, on no stage of its own.
         triage_items.append(_roadmap_card(t, parent_titles, milestone_titles))
 
-    for t in tasks_list:
-        if t.get("type") in container_types or t["id"] in milestone_titles or t.get("milestone"):
-            continue
+    # Work whose status has no stage on this board (parked, on a board with no parked stage) has no
+    # card on the plan. It is still the project's work. An older server does not send the list.
+    for t in [*tasks_list, *(x for x in p.get("unstaged", ()) if not x.get("bank"))]:
         if t["id"] in untriaged:
             continue  # Parked on a lane only because the board has one; still undecided.
+        if awaiting_triage(t):
+            # Put in the triage stage and still there, whatever its type. A parked task with no
+            # stage of its own only reads as the board's first parked lane, which on a product
+            # board is Triage: work a person shelved, or a capture already decided, is not
+            # waiting for a decision.
+            triage_items.append(_roadmap_card(t, parent_titles, milestone_titles))
+            open_bugs += t.get("type") == "bug"
+            perf_items += t.get("type") == "perf"
+            continue
+        if t["id"] in milestone_titles or t.get("milestone"):
+            continue  # Listed under releases.
+        if t.get("type") in container_types and (t["id"] in parent_titles or t["status"] == "completed"):
+            continue  # Listed under initiatives; one with nothing in it yet is listed as work.
         if t["status"] == "cancelled":
             continue
         card = _roadmap_card(t, parent_titles, milestone_titles)
@@ -2272,11 +2289,6 @@ def roadmap_from_plan(p: dict) -> dict:
             active_by_parent[t["parent_id"]] = active_by_parent.get(t["parent_id"], 0) + 1
         if t["status"] == "completed" or stage == "shipped":
             horizons["shipped"].append(card)
-        elif awaiting_triage(t):
-            # Put in the triage stage and still there. A parked task with no stage of its own only
-            # reads as the board's first parked lane, which on a product board is Triage: work a
-            # person shelved, or a capture already decided, is not waiting for a decision.
-            triage_items.append(card)
         else:
             h = card["horizon"]
             if h in ("now", "next", "later", "icebox"):

@@ -1178,6 +1178,9 @@ def plan_text(view: dict, now=None, by: str = "stage") -> str:
     if untriaged := [item for item in view.get("untriaged", ()) if item["id"] not in on_board]:
         out.append(f"AWAITING TRIAGE, captured and undecided ({len(untriaged)})")
         out.extend("  " + line(item, now, reason=False) for item in untriaged)
+    if unstaged := view.get("unstaged"):
+        out.append(f"ON NO STAGE, this board has none for their status ({len(unstaged)})")
+        out.extend("  " + line(item, now, reason=False) for item in unstaged)
     for ref in view["external_dependencies"]:
         row = (
             f"outside this project: {ref['id']} {ref['title']} [{ref['status']}] "
@@ -1270,6 +1273,9 @@ def goals_text(view: dict) -> str:
     return "\n".join(out) if out else "No goals."
 
 
+NO_HORIZON_LIMIT = 50
+
+
 def roadmap_text(data: dict) -> str:
     """Concise text rendering of a product roadmap: health, triage queue, releases, initiatives, horizons."""
     proj = data["project"]
@@ -1299,13 +1305,17 @@ def roadmap_text(data: dict) -> str:
         items = data["horizons"].get(lane) or ()
         if items:
             lines.append(f"{label} ({len(items)}):")
-            for c in items:
+            # Unplanned work has no bound, and this is a summary: the plan lists it all.
+            shown = items[:NO_HORIZON_LIMIT] if lane == "unassigned" else items
+            for c in shown:
                 # A parked task with no stage of its own reads as the board's Triage lane; in a
                 # horizon it is not awaiting triage, so say what it is.
-                stage = "parked" if c.get("stage") == "triage" and c.get("status") == "parked" else c.get("stage")
+                stage = "parked" if c.get("stage") in (None, "triage") and c.get("status") == "parked" else c.get("stage")
                 meta = [x for x in (c.get("type"), c.get("impact"), c.get("appetite"), stage) if x]
                 suffix = f"  [{', '.join(meta)}]" if meta else ""
                 lines.append(f"  {c['id']}  {c['title']}{suffix}")
+            if len(shown) < len(items):
+                lines.append(f"  and {len(items) - len(shown)} more: daymark plan {proj['id']}")
     if data["triage"]:
         lines.append(f"Triage ({len(data['triage'])}):")
         for c in data["triage"]:
