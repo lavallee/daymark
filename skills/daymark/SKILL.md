@@ -133,7 +133,8 @@ reported: any workspace writer can change metadata. Manage the roadmap with `day
 
 Low-priority work that holds nothing up lives in the bank: `daymark bank ID
 [--recheck-after D] [--about REF]` (or `intake ... --bank`, `triage ID --bank`;
-MCP `daymark_act` `bank`, `intake`/`triage` with `disposition: "bank"`). Banked
+MCP `daymark_act` `bank`, `intake`/`triage` with `disposition: "bank"`). Banking
+a capture that awaits triage decides it. Banked
 tasks are out of every working view; `agenda` and `prime` show only a `banked`
 count. When you have spare capacity before a reset, `daymark bank pick --fit
 MINUTES` (MCP `daymark_view` `view: "bank"`, `mode: "pick"`) lists candidates

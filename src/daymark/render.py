@@ -1558,7 +1558,8 @@ Commands (add --json to any for structured output)
   daymark watch [ID ...] [--after CURSOR] [--timeout 30min]
                                     block until someone else changes it; exit 8 on timeout
   daymark followup ID "text" --in 10min|2h|1d [--for WHO]   ready work for an agent after that long
-  daymark inbox [--for WHO] [--after CURSOR] [--count]   actor messages and ready person-move tasks
+  daymark inbox [--for WHO] [--after CURSOR] [--count]   actor messages and ready person-move tasks;
+    for an agent, also ready tasks delegated to it or assigned to it with no delegate
     Person tasks use ID or exact name ignoring case, with the project lead as fallback for unassigned tasks.
   daymark digest --for PERSON       what needs a person and what changed since they marked it seen
   daymark seen --for PERSON [--through CURSOR]   mark the digest read; it never moves back
