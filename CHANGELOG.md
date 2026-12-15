@@ -4,6 +4,8 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-14
+
 Captured work must be findable.
 
 - Fix a capture being invisible on a project with no `triage` stage. `intake`
@@ -28,7 +30,8 @@ Captured work must be findable.
   source and age. It changes no record and never creates a database (as with
   any read, a database from an older schema is upgraded in place). The same read
   is `Tasks.triage_queue()`, MCP `daymark_view` `view="triage"` and
-  `GET /v1/triage`. `daymark triage ID ...` is unchanged.
+  `GET /v1/triage`. `daymark triage ID ...` keeps its flags; its replay and
+  capture-marker behaviour changes only as the entries below say.
 - Fix `daymark show telegram:70:5` returning `not_found` for a capture taken
   with `intake --source telegram:70:5`. An exact source resolved only kernel
   source references, which `intake` never wrote: it stored the text as the
@@ -58,6 +61,10 @@ Captured work must be findable.
   `--stage`, `--bank` and `--icebox`, and a concurrent metadata change is
   never overwritten. A disposition that carries a note (`--note`,
   `--duplicate-of`) still conflicts on replay, as in 0.13.0.
+- Known cost: the awaiting-triage count reads parked tasks on every `prime`
+  and `agenda`. On a synthetic 20,000-task database (2,000 captures, 3,000
+  shelved tasks) `prime` took 22% and `agenda` 28% more CPU than 0.13.0, and a
+  source lookup that matches nothing costs about 40 ms where it was instant.
 - An `intake` operation recorded by 0.13.0 or earlier replays after the
   upgrade: retrying a pending capture with its operation ID and the same
   arguments returns the first capture. A retry that adds `--meta`, or changes
