@@ -2784,12 +2784,39 @@ class Tasks:
 
         if not reason_note:
             return self._act(id, "update", build=changes, op=op)
+        retry = self._triage_retry(op, id)
+        if retry == "note":
+            return self.note(id, reason_note, op=op)  # The first attempt had nothing but the note to write.
+        if retry:
+            # A replay rebuilds the request from the record the first attempt read, as the
+            # disposition without a note does; the task as it is now would give another request.
+            return self._with_note(id, "update", changes(retry["before"], retry), reason_note, self._op_id(op), None)
         current = self.engine.get(*self._ws, id)
         fields = changes(current, None)
         if fields:
             # The note and the update are a pair guarded by the version just read.
             return self._with_note(id, "update", fields, reason_note, self._op_id(op), current["version"])
         return self.note(id, reason_note, op=op)
+
+    def _triage_retry(self, op, id):
+        """The receipt of a noted disposition already recorded under ``op``: its update, or
+        ``"note"`` when the note was all it wrote. None when the operation is new."""
+        if op is None:
+            return None
+        try:
+            return self._retry_context(op, "update", id)
+        except Exception as exc:
+            if getattr(exc, "code", None) != "conflict" and getattr(exc, "status_code", None) != 409:
+                raise
+            from .errors import ClientError
+
+            try:
+                noted = self._retry_context(op, "note", id)
+            except (DomainError, ClientError):
+                raise exc from None
+            if not noted:
+                raise
+            return "note"
 
     def _legacy_capture(self, current, retry):
         """Whether an unmarked task is a capture from an earlier release that still awaits triage.
