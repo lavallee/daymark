@@ -196,3 +196,44 @@ def test_the_same_reuse_is_exit_4_from_the_command_line_and_over_http(tmp_path, 
                     banking(remote, "remote", "y1")
                 assert getattr(error.value, "code", None) == "conflict" or getattr(error.value, "status_code", None) == 409
         assert local.show("remote")["entity"]["bank"] is None
+
+
+# -- the roadmap text prints work that has no horizon
+
+def test_roadmap_text_lists_parked_work_that_is_not_awaiting_triage(tmp_path, capsys):
+    from daymark import cli, render
+
+    db = str(tmp_path / "roadmap.sqlite3")
+    with closing(Store(db)) as store:
+        tasks = workspace(store)
+        waiting = tasks.intake("Sample undecided capture", "widget")
+        tasks.add("Sample shelved work", project="widget", id="shelved")
+        tasks.park("shelved")
+        decided = tasks.intake("Sample decided capture", "widget")
+        tasks.triage(decided["id"], accept=True)
+        tasks.resume(decided["id"])
+        tasks.park(decided["id"])
+        tasks.add("Sample backlog work", project="widget", stage="backlog", id="backlog")
+        tasks.add("Sample later work", project="widget", id="later", values={"horizon": "later"})
+        tasks.park("later")
+        roadmap = tasks.roadmap("widget")
+        text = render.roadmap_text(roadmap)
+        # Every task of the project is on a line of the text, once.
+        for item in (waiting["id"], "shelved", decided["id"], "backlog", "later"):
+            assert sum(line.split()[0] == item for line in text.splitlines()[2:]) == 1, item
+        assert "triage: 1  now: 0  next: 0  later: 1  no horizon: 3  icebox: 0" in text
+        section = text[text.index("No horizon (3):"):text.index("Triage (1):")]
+        assert all(name in section for name in ("Sample shelved work", "Sample decided capture", "Sample backlog work"))
+        assert "shelved  Sample shelved work  [parked]" in section and "[triage]" not in section
+        assert text.index("Later (1):") < text.index("No horizon (3):")
+        # The JSON keys are as they were.
+        assert sorted(x["id"] for x in roadmap["horizons"]["unassigned"]) == sorted(["shelved", decided["id"], "backlog"])
+        assert "unassigned_count" not in roadmap["health"]
+        # Nothing to print, nothing printed; and a roadmap from an older service still renders.
+        empty = tasks.roadmap("bare")
+        assert "No horizon (" not in render.roadmap_text(empty) and "no horizon: 0" in render.roadmap_text(empty)
+        older = {**empty, "horizons": {k: v for k, v in empty["horizons"].items() if k != "unassigned"}}
+        older.pop("proposed")
+        assert "no horizon: 0" in render.roadmap_text(older)
+    assert cli.main(["--db", db, "roadmap", "widget"]) == 0
+    assert "No horizon (3):" in capsys.readouterr().out

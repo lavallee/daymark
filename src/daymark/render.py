@@ -1278,7 +1278,8 @@ def roadmap_text(data: dict) -> str:
         f"{proj['id']}  {proj['title']}  (product roadmap · {h['percent_done']}% done)",
         (
             f"  triage: {h['triage_count']}  now: {h['now_count']}  next: {h['next_count']}  "
-            f"later: {h['later_count']}  icebox: {h['icebox_count']}  shipped: {h['shipped_count']}  "
+            f"later: {h['later_count']}  no horizon: {len(data['horizons'].get('unassigned') or ())}  "
+            f"icebox: {h['icebox_count']}  shipped: {h['shipped_count']}  "
             f"bugs: {h['open_bugs']}  perf: {h['perf_items']}"
         ),
     ]
@@ -1292,12 +1293,17 @@ def roadmap_text(data: dict) -> str:
         for init in data["initiatives"]:
             tag = f"[{init['horizon']}] " if init.get("horizon") else ""
             lines.append(f"  {init['id']}  {tag}{init['title']}  ({init['done']}/{init['total']} done)")
-    for lane, label in (("now", "Now"), ("next", "Next"), ("later", "Later")):
-        items = data["horizons"][lane]
+    # Work with no horizon is listed too: a parked task that is not awaiting triage has no other
+    # place in this view, and a task must not drop out of the view a person reads (decision A36).
+    for lane, label in (("now", "Now"), ("next", "Next"), ("later", "Later"), ("unassigned", "No horizon")):
+        items = data["horizons"].get(lane) or ()
         if items:
             lines.append(f"{label} ({len(items)}):")
             for c in items:
-                meta = [x for x in (c.get("type"), c.get("impact"), c.get("appetite"), c.get("stage")) if x]
+                # A parked task with no stage of its own reads as the board's Triage lane; in a
+                # horizon it is not awaiting triage, so say what it is.
+                stage = "parked" if c.get("stage") == "triage" and c.get("status") == "parked" else c.get("stage")
+                meta = [x for x in (c.get("type"), c.get("impact"), c.get("appetite"), stage) if x]
                 suffix = f"  [{', '.join(meta)}]" if meta else ""
                 lines.append(f"  {c['id']}  {c['title']}{suffix}")
     if data["triage"]:

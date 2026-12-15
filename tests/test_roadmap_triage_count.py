@@ -163,6 +163,8 @@ def test_the_text_the_http_view_and_the_command_line_say_the_same(tmp_path, caps
 
     text = run("roadmap", "widget")[1]
     assert "triage: 1 " in text and "Triage (1):" in text and "Proposed (1):" in text
-    assert "Sample shelved work" not in text and "Sample proposal" in text
+    # The shelved task is not under Triage, and it has not left the text: it is under No horizon.
+    assert "Sample proposal" in text and "No horizon (1):" in text
+    assert text.index("Sample shelved work") < text.index("Triage (1):")
     data = json.loads(run("roadmap", "widget", "--json")[1])
     assert data["health"]["triage_count"] == 1 == len(json.loads(run("triage", "--project", "widget", "--json")[1]))
