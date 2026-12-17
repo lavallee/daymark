@@ -227,6 +227,86 @@ def bank_text(items, now=None) -> str:
     return "\n".join(lines) if lines else "Nothing banked here."
 
 
+def _path_lines(path):
+    """The proposal terms and most recent exchange. Do not dereference a reported source."""
+    out = [
+        f"Test: {path['test']}", f"Change course if: {path['stop']}",
+        f"Reviewer: {path['reviewer']}",
+    ]
+    if report := path.get("report"):
+        out.append(f"{report['signal']} · {report['by']}: {report['evidence']} [{report['ref']}]")
+        if answer := report.get("answer"):
+            out.append(f"Review by {answer['by']}: {answer['text']}")
+    return [_single_line(line) for line in out]
+
+
+def guide_text(view: dict) -> str:
+    """Put the recommended contribution first. Keep the other paths and arguments inspectable."""
+    if "goals" in view:
+        out = [f"Open goals for {view['actor']} · heuristic · cursor {view['cursor']}"]
+        for row in view["goals"]:
+            goal, move = row["goal"], row["next"]
+            who = move["actor"] or "unassigned"
+            record = move["task_id"] or move["condition_id"]
+            details = f" · {record}  {move['summary']}" if record else ""
+            comparison = "  [compare reports]" if row["needs_comparison"] else ""
+            out.append(f"{goal['id']}  {goal['title']}{comparison}")
+            out.append(f"  {move['kind']} · {who}{details}")
+            out.append(f"  {move['reason']}")
+        out.append("Name a goal for its paths and evidence." if view["goals"] else "No open goals.")
+        return "\n".join(_single_line(line) for line in out)
+    goal = view["goal"]
+    out = [f"{goal['id']}  {goal['title']}  [{goal['status']}, v{goal['version']}]"]
+    if goal.get("measure"):
+        out.append("Measure · " + _measure_text(goal["measure"]))
+    if not view["moves"]:
+        out.append("No move suggested for an inactive goal.")
+    for n, move in enumerate(view["moves"]):
+        audience = move["actor"] or "unassigned"
+        label = "Next" if n == 0 else "Also"
+        record = move["task_id"] or move["condition_id"] or goal["id"]
+        out.append(f"{label} · {move['kind']} · {audience} · {record}  {move['summary']}")
+        out.append(f"  {move['reason']}")
+    tasks = {t["id"]: t for t in view["paths"]}
+    shown = set()
+    for c in view["conditions"]:
+        what = f"{c['id']}  {c['title']}  [{c['state']}, v{c['version']}]"
+        if c["pinned"]:
+            what += "  bottleneck" + (" · " + c["pin_reason"] if c.get("pin_reason") else "")
+        if c["waiting_on"]:
+            what += "  needs " + ", ".join(c["waiting_on"])
+        out.append(what)
+        for evidence in c["evidence"] + c.get("evidence_refs", []):
+            out.append("  Evidence · " + evidence)
+        for key in c["paths"]:
+            row = tasks[key]
+            if key in shown:
+                out.append("  Also advanced by " + key)
+                continue
+            shown.add(key)
+            details = [row["status"], "v" + str(row["version"])]
+            if row["owner"]:
+                details.append(row["owner"])
+            if row["blockers"]:
+                details.append("needs " + ", ".join(row["blockers"]))
+            out.append(f"  {key}  {row['title']}  [{', '.join(details)}]")
+            if row.get("source"):
+                out.append("    source " + row["source"])
+            if row["path"]:
+                out.extend("    " + line for line in _path_lines(row["path"]))
+            q = row["question"]
+            report = (row["path"] or {}).get("report")
+            if q and (not report or report["question_id"] != q.get("id")):
+                out.append(f"    For {q.get('to', '?')} · {q.get('text', '')}")
+    if view["unlinked"]:
+        out.append("Existing work without a condition here")
+        for row in view["unlinked"]:
+            manager = " · managed by " + row["managed_by"] if row["managed_by"] else ""
+            out.append(f"  {row['id']}  {row['title']}  [{row['status']}, v{row['version']}]{manager}")
+    out.append(f"Suggestions for {view['actor']} · heuristic · cursor {view['cursor']}")
+    return "\n".join(_single_line(line) for line in out)
+
+
 def explore_text(view: dict) -> str:
     """Conditions in the order they were written, each with its state and what moves it."""
     out = []
@@ -804,6 +884,10 @@ def recurrence_forecast_text(view: dict) -> str:
 def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
     item = ctx["entity"]
     out = [line(item, now, multiline=True)]
+    from .paths import path_brief
+
+    if path := path_brief(item):
+        out.extend(_path_lines(path))
     if item.get("status") == "proposed":
         out.append(_decision_line(ctx))
     if ctx.get("review_token"):
@@ -1472,6 +1556,13 @@ def presets_text(presets: dict) -> str:
 
 
 MCP_GUIDE = (
+    "daymark_view guide [by=ACTOR] shows a next move per open goal. Add id=GOAL to compare paths. "
+    "With daymark_act, condition takes id=GOAL text and optional set of prerequisites. "
+    "Link existing work with link id=TASK on=CONDITION expected_version=N. "
+    "path takes id=CONDITION text=title test stop recipient=reviewer and optional delegate, project, minutes, source. "
+    "It proposes a task. Check show before deciding. report takes id=TASK signal=supports|against|inconclusive "
+    "evidence ref expected_version. The reviewer answers with question_key. Only choice 1 continues. Others pause. "
+    "assess takes id=CONDITION state text and optional set of evidence references and expected_version.\n"
     "Use Daymark for the person's request\n"
     '• Keep a named scope on the first read. Use find with source and scope for an exact match. '
     'daymark_prime takes scope. For studio '
@@ -1549,8 +1640,15 @@ Commands (add --json to any for structured output)
     Use --clear in place of --deciders NAME,NAME to allow any writer.
     Repeat the same write to recover a lost result. Read again to see the current list.
   daymark focus ID / unfocus ID     the person's own short list; it leads `ready`
+  daymark guide [GOAL] [--for WHO]  one move per open goal, or compare paths and evidence for one goal
+  daymark link TASK CONDITION --if-version N   add a link without replacing any others
+  daymark path CONDITION TITLE --test T --stop S --reviewer WHO [--delegate ACTOR] [--source system:kind:id]
+      Propose a test. Review the terms in show before accepting. Report against the task version.
+  daymark report TASK supports|against|inconclusive --evidence TEXT --ref REF --if-version N
+      The reviewer answers with the inbox key. Only choice 1 continues. Other replies hold the task.
   daymark explore [GOAL] [--scope NAME]   what must be true for a goal, what is next, what is stuck
-  daymark condition "..." --goal G  record such a condition; `assess ID STATE --evidence T`
+  daymark condition "..." --goal G  record such a condition. Add --requires ID for a prerequisite.
+  daymark assess ID STATE [--evidence T] [--ref REF] [--if-version N]   judge a condition separately
       Plan backward: conditions are states of the world; give each next one a task with
       --advances ID; after that work finishes, reassess what explore lists to reassess.
   daymark advise [--context ID] [--set shortlist.size=3]   show picks and the count held back

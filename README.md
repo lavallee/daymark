@@ -1,8 +1,9 @@
 # Daymark
 
-**Daymark helps a person and their agents decide what can be done now.**
-It keeps deadlines, plans, dependencies and suggestions distinct so a new
-session can pick up the work. It needs one SQLite file and no account or model.
+**Daymark helps people and agents decide what to do next and check whether it worked.**
+It keeps deadlines, plans, dependencies and suggestions distinct. For a
+shared goal, participants can compare approaches, request an independent
+review and record what changed. One SQLite file is enough.
 
 [Interactive Docs](https://lavallee.github.io/daymark/) · [Examples](examples/) · [`llms.txt`](llms.txt) · [Agent Guide](docs/agents.md) · [MCP Setup](docs/mcp.md)
 
@@ -22,7 +23,7 @@ waits for the draft. An idea for a poster stays a suggestion.
 Install the CLI with Python 3.11 or newer and uv:
 
 ```sh
-uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.14.1"
+uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.15.0"
 ```
 
 Run these commands in a new directory with the default database settings.
@@ -51,6 +52,17 @@ The person now sees both the deposit and the approval. In a later session,
 `daymark show draft` explains what happened. For recurring work, a team project,
 or an embedded application, see the examples below.
 
+## When the next step is uncertain
+
+Start with `daymark guide`. Pick one goal and use `daymark guide GOAL`
+to see the conditions, existing work and evidence. A team can connect
+a task already underway or propose different tests. Each result goes
+to a named reviewer. A counterexample may stop one path and help another.
+
+[Read the team guide](docs/outcome-paths.md) or run
+`python examples/outcome-paths.py` in an installed checkout to follow
+a simulated team from a failed conjecture to a checked argument.
+
 ## For agents
 
 Run `daymark prime` when a session starts. It identifies the workspace and
@@ -62,10 +74,11 @@ see [the five-minute MCP walkthrough](docs/mcp.md#connect-two-agents-in-five-min
 For an enforced read-only session, `daymark onboard --mcp-config claude` or `daymark onboard --mcp-config codex`
 prints the launcher for the installation and workspace you selected.
 For commands supported by the tagged install above, see the
-[0.14.1 agent guide](https://github.com/lavallee/daymark/blob/v0.14.1/docs/agents.md).
+[0.15.0 agent guide](https://github.com/lavallee/daymark/blob/v0.15.0/docs/agents.md).
 
 | You want | Command |
 | --- | --- |
+| What would advance a shared goal | `daymark guide [GOAL] [--for WHO]` |
 | What can be done now, most pressing first | `daymark ready` |
 | Overdue, today, the days ahead, waiting, proposed | `daymark agenda` |
 | One task with blockers, notes and history | `daymark show ID` |
@@ -248,7 +261,7 @@ See [product comparison](https://github.com/lavallee/daymark/blob/main/docs/comp
 
 ## Install from source
 
-The Python import is `daymark`; the distribution is `daymark-core`. The tagged release is 0.14.1.
+The Python import is `daymark`; the distribution is `daymark-core`. The tagged release is 0.15.0.
 Use `daymark --version` to tell which CLI your agent will run. Both require
 Python 3.11 or newer.
 

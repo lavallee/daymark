@@ -239,3 +239,14 @@ with an in-place upgrade and a backup instruction.
 - Sending anything to another person without a proposal first.
 - Hooks that silently rewrite a write. A plugin may advise; the kernel alone
   changes records, through operations with an actor.
+
+### Outcome guidance
+
+`views.outcomes` assembles goal, condition and task facts in one read
+snapshot. It uses the existing readiness rule and question ownership.
+`strategies/outcomes.py` orders moves for one viewer and explains them.
+This task-specific heuristic is called by `Tasks.guide` and has no
+persistent profile setting. It neither claims work nor predicts success.
+`paths.py` validates a convention on ordinary tasks. The authoritative
+version, lease, note, proposal and atomic batch rules stay in the Store.
+See [outcome paths](outcome-paths.md) and [decisions](decisions.md#steering-a-shared-outcome).

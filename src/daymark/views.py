@@ -2082,6 +2082,28 @@ def _explore_refs(store, workspace, ids, scope):
     return statuses, visible
 
 
+def _assessed_at(store, workspace, item):
+    """The last explicit assessment, not a subsequent comment or title edit.
+
+    For older records, a state transition is observable. An unchanged
+    verdict without a marker cannot be distinguished from an ordinary edit.
+    """
+    if item["version"] == 1:
+        return normalize_now(item["created_at"])
+    for before_json, after_json in store._entity_history(
+        workspace, item["id"], "e.before_data,e.after_data", -1
+    ):
+        if after_json is None:
+            continue
+        after = json.loads(after_json)
+        marker = after.get("metadata", {}).get("daymark.assessment")
+        marked = (isinstance(marker, dict) and type(marker.get("version")) is int
+                  and marker["version"] == after.get("version") and marker.get("state") == after.get("condition"))
+        if marked or not before_json or json.loads(before_json).get("condition") != after.get("condition"):
+            return normalize_now(after["updated_at"])
+    return normalize_now(item["created_at"])
+
+
 def explore(store, workspace, goal_id=None, *, now=None, scope=None):
     """Conditions and the work moving them, for one goal or the whole workspace.
 
@@ -2155,10 +2177,10 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None):
                 gaps.append(item["id"])
         if live and item["condition"] == "unknown":
             unassessed.append(item["id"])
-        # Finishing work never changes a condition: someone has to look. This
-        # names the work finished since the condition was last touched.
-        touched = normalize_now(item["updated_at"])
-        since = [id for at, id in sorted(finished[item["id"]]) if at > touched] if live else []
+        since = []
+        if live and finished[item["id"]]:
+            assessed = _assessed_at(store, workspace, item)
+            since = [id for at, id in sorted(finished[item["id"]]) if at > assessed]
         if since:
             to_reassess.append(item["id"])
         out.append(
@@ -2364,3 +2386,128 @@ def roadmap_from_plan(p: dict) -> dict:
 def roadmap(store, workspace, project_id, *, now=None) -> dict:
     """Read a project's product roadmap (triage queue, Now/Next/Later horizons, initiatives, releases)."""
     return roadmap_from_plan(plan(store, workspace, project_id, now=now))
+
+
+def _unlinked_work(store, workspace, goal_id, linked):
+    """Direct and project work, deduplicated even if it reaches the goal both ways."""
+    targets = store.db.execute(
+        "SELECT e.id, e.kind FROM daymark_refs r JOIN daymark_entities e "
+        "ON e.workspace=r.workspace AND e.id=r.source_id WHERE r.workspace=? "
+        "AND r.target_id=? AND r.field='goal_id' AND e.archived=0 "
+        "AND (e.kind='project' OR (e.kind='task' AND e.status IN ('open','waiting')))",
+        (workspace, goal_id),
+    )
+    projects, candidates = set(), set()
+    for key, kind in targets:
+        (projects if kind == "project" else candidates).add(key)
+    for chunk in _id_pages(store, sorted(projects)):
+        rows = store.db.execute(
+            "SELECT e.id FROM daymark_refs r JOIN daymark_entities e ON "
+            "e.workspace=r.workspace AND e.id=r.source_id WHERE r.workspace=? "
+            "AND r.field='project_id' AND e.kind='task' AND e.archived=0 "
+            "AND e.status IN ('open','waiting') AND r.target_id IN ({})".format(
+                ",".join("?" * len(chunk))
+            ), (workspace, *chunk),
+        )
+        candidates.update(key for (key,) in rows)
+    tasks = _fetch(store, workspace, candidates.difference(linked),
+                   fields=("id", "title", "status", "version", "project_id", "priority"))
+    owners = _fetch(store, workspace, (t["project_id"] for t in tasks.values() if t["project_id"]),
+                    fields=("id", "managed_by"))
+    for t in tasks.values():
+        t["managed_by"] = owners.get(t["project_id"], {}).get("managed_by")
+    return sorted(tasks.values(), key=lambda t: (t["priority"] or 5, t["id"]))
+
+
+def outcomes(store, workspace, goal_id=None, *, owner, now=None):
+    """One snapshot and one clock for one goal or all open goals.
+
+    Join exploration to the complete set of linked tasks. A ready page can
+    omit a path, and an open status alone cannot establish readiness.
+    """
+    now = normalize_now(now)
+    with store.read_snapshot():
+        exp = explore(store, workspace, goal_id, now=now)
+        if goal_id is None:
+            goals = store._rows(workspace, kind="goal", status=["open"]) if _usable(store) else []
+        else:
+            goals = [store.get(workspace, goal_id)]
+        by_goal = {}
+        for c in exp["conditions"]:
+            by_goal.setdefault(c["goal_id"], []).append(c)
+        parents = _parents_with_live_children(store, workspace) if goals else set()
+        return {
+            "workspace": workspace, "cursor": store.head(workspace),
+            "deciders": store.policy(workspace)["deciders"] if goals else [],
+            "outcomes": [
+                _outcome(store, workspace, g, by_goal.get(g["id"], []), parents, owner, now)
+                for g in goals
+            ],
+        }
+
+
+def _outcome(store, workspace, raw, conditions, parents, owner, now):
+    from .coordination import open_question
+    from .paths import PATH, path_brief
+
+    goal_id = raw["id"]
+    goal = {k: raw[k] for k in ("id", "title", "version", "status", "archived", "measure")}
+    pin = raw["metadata"].get("daymark.bottleneck")
+    pin = pin if isinstance(pin, dict) else {}
+    reason = pin.get("reason")
+    details = _fetch(store, workspace, (c["id"] for c in conditions),
+                     fields=("version", "metadata", "notes"))
+    for c in conditions:
+        detail = details[c["id"]]
+        c["version"] = detail["version"]
+        c["pinned"] = pin.get("condition_id") == c["id"]
+        if c["pinned"] and isinstance(reason, str):
+            c["pin_reason"] = reason
+        c["paths"] = [t["id"] for t in c.pop("advancing")]
+        refs = detail["metadata"].get("daymark.evidence_refs")
+        marker = detail["metadata"].get("daymark.assessment")
+        c["assessment_version"] = None
+        c["evidence"] = []
+        if (isinstance(marker, dict) and type(marker.get("version")) is int
+                and 1 <= marker["version"] <= c["version"] and marker.get("state") == c["state"]):
+            c["assessment_version"] = marker["version"]
+            index = marker.get("note")
+            if type(index) is int and 1 <= index <= len(detail["notes"]):
+                c["evidence"] = [detail["notes"][index - 1]["text"][:240]]
+            if marker.get("references") is not True:
+                refs = None
+        if isinstance(refs, list):
+            c["evidence_refs"] = [r for r in refs if isinstance(r, str) and r.strip()]
+    items = _fetch(store, workspace, (i for c in conditions for i in c["paths"]))
+    projects = _fetch(store, workspace, (t["project_id"] for t in items.values()
+                                        if t["project_id"]), fields=("id", "assignee_id"))
+    targets = _statuses(store, workspace, (i for t in items.values() for i in t["depends_on"]))
+    paths = []
+    for key in sorted(items):
+        t = items[key]
+        blockers = [i for i in t["depends_on"] if targets.get(i) not in DONE]
+        held = list(_readiness_reasons(
+            t, now, owner, blocked=bool(blockers), has_children=key in parents,
+        ))
+        question = open_question(t)
+        # Ignore extensions and malformed content on ordinary tasks.
+        if question is not None:
+            question = {k: v for k in ("to", "by", "id", "text")
+                        if isinstance(v := question.get(k), str)}
+        who = whose_move(t, project=projects.get(t["project_id"]), now=now) or {}
+        actor = who.get("actor")
+        brief = path_brief(t)
+        origin = t["source_refs"][0] if brief and t["source_refs"] else None
+        paths.append({
+            **{k: t[k] for k in ("id", "title", "status", "version", "priority", "next_move",
+                                 "delegate_id", "assignee_id", "estimate_minutes", "waiting_on")},
+            "owner": actor if isinstance(actor, str) else None, "holder": claim_holder(t, now),
+            "ready": not held, "held_by": held, "blockers": blockers, "question": question,
+            "path": brief, "invalid_path": PATH in t["metadata"] and brief is None,
+            "source": "{system}:{kind}:{id}".format(**origin) if origin else None,
+        })
+    return {
+        "goal": goal, "conditions": conditions,
+        "unlinked": _unlinked_work(store, workspace, goal_id, items),
+        "paths": paths,
+    }

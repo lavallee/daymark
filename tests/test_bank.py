@@ -223,7 +223,7 @@ def test_obviate_without_a_grant_proposes_and_a_decider_accepts():
     lead.add("Match the rounded rectangles", id="round")
     lead.bank("round")
     agent = at(store, "courier", NOW)
-    result = agent.obviate("round", by="msg:thread-9", evidence="Marc dropped the requirement")
+    result = agent.obviate("round", by="msg:thread-9", evidence="The owner dropped the requirement")
     proposal = result["proposal"]
     assert proposal["status"] == "proposed" and proposal["title"] == "Obviate Match the rounded rectangles"
     assert lead.show("round")["entity"]["status"] == "parked"  # nothing changed yet

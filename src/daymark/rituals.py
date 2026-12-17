@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from .coordination import open_question
 from .models import day_offset, normalize_now
 
 
@@ -15,7 +16,12 @@ def daily_opening(tasks, date=None, *, for_actor=None, limit=8) -> dict:
     """Today's accepted actions, capacity check, decision batch, and due nudges."""
     now = tasks.now()
     day = tasks.day_show(date)
-    ready_items = tasks.ready(limit=max(limit * 4, 40))
+    # An answer is the next action on a report. Do not also present that task
+    # to the worker with a one-click completion action in the daily opening.
+    ready_items = [
+        t for t in tasks.ready(limit=max(limit * 4, 40))
+        if not (open_question(t) or {}).get("path_report")
+    ]
 
     today_actions = []
     for item in ready_items:

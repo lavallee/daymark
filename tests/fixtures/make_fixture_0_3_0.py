@@ -11,13 +11,14 @@ import sqlite3
 import sys
 import tempfile
 from datetime import UTC, datetime
+from importlib import import_module
 from pathlib import Path
 
 source, target = sys.argv[1], sys.argv[2]
 sys.path.insert(0, source)
 
-import daymark
-from daymark import Store, Tasks
+daymark = import_module("daymark")
+Store, Tasks = daymark.Store, daymark.Tasks
 
 assert daymark.__version__ == "0.3.0", daymark.__version__
 assert daymark.__file__.startswith(str(Path(source).resolve())), "wrong daymark imported"

@@ -1,11 +1,11 @@
 ---
 name: daymark
-description: Track a person's tasks, plans, deadlines, recurring chores and waiting-on items with the daymark CLI. Use when asked to remember, schedule, plan or follow up on something across sessions, when asked what is due, overdue or ready to do, or when a project's AGENTS.md says it uses Daymark. Not for code issue tracking inside a repository with its own tracker.
+description: Coordinate people and agents on shared outcomes, competing paths and independent reviews. Track a person's tasks, plans, deadlines, recurring chores and waiting-on items with the daymark CLI. Use when asked to remember, schedule, plan or follow up on something across sessions, when asked what is due, overdue or ready to do, or when a project's AGENTS.md says it uses Daymark. Not for code issue tracking inside a repository with its own tracker.
 ---
 
 # Daymark
 
-This guide accompanies Daymark `0.14.1`. Check `daymark --version` when
+This guide accompanies Daymark `0.15.0`. Check `daymark --version` when
 an editor uses a different executable. The tagged 0.5.0 release has its
 own [agent guide](https://github.com/lavallee/daymark/blob/v0.5.0/docs/agents.md).
 
@@ -193,7 +193,22 @@ For a requested standing change, read `daymark profile --json`, supply its
 version with `--if-version`, and reuse the same `--op` on a retry. The
 returned undo command restores the previous settings while that change is current.
 In MCP submit the receipt’s `restore_call` to restore the profile safely.
-For a goal, plan backward: record what must be true (`condition`), assess each from evidence, give every next condition a task with `--advances ID`, and after work finishes reassess the conditions `explore` lists under `to reassess`. Finishing a task never marks a condition met. `daymark explore GOAL` shows what must be true and what is stuck. Add `--scope NAME` to name only conditions and linked work in that scope. Work elsewhere can still keep a condition blocked or cover its next step.
+For a shared goal, `daymark guide` suggests one move per open goal.
+`daymark guide GOAL [--for WHO]` compares the evidence and names who
+can act. These reads are workspace-wide. Stay with scoped `explore` on a
+scope-limited request. Record each observable condition with `condition`.
+Check existing work first. `link TASK CONDITION --if-version N` preserves
+other links. `path CONDITION TITLE --test T --stop S --reviewer WHO` proposes
+a test for acceptance. Add a registered `--delegate ACTOR` or a unique
+`--source system:kind:id` as appropriate. The source is a reference only.
+
+After acceptance, `report TASK supports|against|inconclusive --evidence T
+--ref REF --if-version N` hands a result to a different participant.
+The reviewer reads `inbox` and uses `answer TASK --if-question KEY --choice N`.
+Only 1 continues. Change course (2), Stop (3) or text alone holds work for
+the reporter. No relay or grant is allowed. Compare the claims and record
+the separate judgment with `assess CONDITION STATE --if-version N --evidence T
+--ref REF` using the condition version. Repeat `--ref` to cite multiple sources. Finishing a task never marks a condition met. `daymark explore GOAL` shows what must be true and what is stuck. Add `--scope NAME` to name only conditions and linked work in that scope. Work elsewhere can still keep a condition blocked or cover its next step.
 
 Add `--json` for structured output and `--op NAME` to make a write safe to
 retry. If a remote write reports an uncertain result, keep its command and flags and reuse the returned `error.operation_id` as `--op`. Exit status 3 is not found, 4 is a conflict (re-read, then decide),

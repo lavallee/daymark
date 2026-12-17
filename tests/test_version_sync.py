@@ -71,6 +71,8 @@ def test_check_version_sync_script_passes_synced_tree_and_catches_drift(tmp_path
         f'<span class="adm-ver">v{version}</span>\nDaymark v{version}\n',
         encoding="utf-8",
     )
+    side_page = tmp_path / "docs" / "vs-beads-and-linear.html"
+    side_page.write_text(f'<span class="adm-ver">v{version}</span>\n', encoding="utf-8")
     (tmp_path / "docs" / "mcp.md").write_text(
         f"This walkthrough uses Daymark {version}.\n"
         f"expect `daymark --version` to report `{version}`.\n"
@@ -92,6 +94,8 @@ def test_check_version_sync_script_passes_synced_tree_and_catches_drift(tmp_path
     # Introduce drift in docs/llms.txt and README.md and confirm both are caught.
     (tmp_path / "docs" / "llms.txt").write_text(docs_llms_content + "\nextra\n", encoding="utf-8")
     (tmp_path / "README.md").write_text("The tagged release is 0.11.2.\n", encoding="utf-8")
+    side_page.write_text('<span class="adm-ver">v0.11.2</span>\n', encoding="utf-8")
     errors = mod.check_version_sync(tmp_path)
+    assert any("vs-beads-and-linear.html" in e and "0.11.2" in e for e in errors)
     assert any("llms.txt does not match docs/llms.txt" in e for e in errors)
     assert any("README.md" in e and "0.11.2" in e for e in errors)

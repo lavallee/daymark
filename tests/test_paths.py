@@ -1,0 +1,377 @@
+"""A path is proposed work. Its result asks a reviewer, never judges the goal."""
+
+from contextlib import closing
+
+import pytest
+from fastapi.testclient import TestClient
+
+from daymark import DomainError, Store, Tasks
+from daymark.api import create_app
+from daymark.client import Client
+from daymark.coordination import QUESTION
+
+PATH = "daymark.path"
+TERMS = {
+    "test": "Check every case against the reference",
+    "stop": "A counterexample survives review",
+    "reviewer": "review",
+}
+RESULT = {"signal": "against", "evidence": "One case failed", "ref": "run:case:7"}
+
+
+@pytest.fixture
+def team():
+    with closing(Store(":memory:")) as store:
+        worker = Tasks(store, actor="runner")
+        worker.actor_add("Run checks", type="agent", id="run", aliases=["runner"])
+        worker.actor_add("Check results", type="person", id="review", aliases=["critic"],
+                         principal="review-svc")
+        worker.goal("Verify an argument", id="goal")
+        worker.condition("No uncovered cases remain", goal="goal", id="covered")
+        yield worker, Tasks(store, actor="review-svc")
+
+
+def propose(worker, **kwargs):
+    return worker.path("covered", "Inspect cases", **{"id": "try", **TERMS, **kwargs})
+
+
+def start(worker):
+    propose(worker)
+    return worker.accept("try")["version"]
+
+
+def test_proposal_preserves_the_reviewed_dependencies_scope_and_delegate(team):
+    worker, reviewer = team
+    worker.project("Workshop", id="work", preset="product")
+    worker.condition("A list of cases exists", goal="goal", id="cases")
+    worker.edit("covered", after=["cases"], scope="sample")
+    settings = {"project": "work", "delegate": "runner", "reviewer": "critic", "minutes": 20, "op": "try-1"}
+    proposed = propose(worker, **settings)
+    assert proposed["status"] == "proposed" and worker.ready() == []
+    assert proposed["advances"] == ["covered"] and proposed["depends_on"] == ["cases"]
+    assert proposed["metadata"][PATH] == TERMS and proposed["scope"] == "sample"
+    assert proposed["project_id"] == "work" and proposed["estimate_minutes"] == 20
+    assert proposed["delegate_id"] == "run" and proposed["next_move"] == "agent"
+    reviewer.accept("try")
+    assert worker.take() is None and not worker.inbox()["to_do"]
+    worker.assess("cases", "met")
+    assert [item["id"] for item in worker.inbox()["to_do"]] == ["try"]
+    worker.edit("covered", after=[], scope="elsewhere")
+    worker.assess("covered", "met")
+    assert propose(worker, **settings) == proposed
+    with pytest.raises(DomainError) as exc:
+        propose(worker, test="Replace the test", **settings)
+    assert exc.value.code == "conflict"
+    with pytest.raises(DomainError):
+        propose(worker, id="too-late")
+
+
+def test_review_moves_between_inboxes_without_assessing_the_condition(team):
+    worker, reviewer = team
+    start(worker)
+    version = worker.claim("try")["version"]
+    before = worker.get("covered")
+    result = worker.report("try", **RESULT, expected_version=version, op="report-1")
+    assert result["version"] == version + 3 and result["claimed_by"] is None
+    assert result["next_move"] == "answer" and worker.take() is None
+    question, = reviewer.inbox()["to_answer"]
+    assert question["response_kind"] == "review" and question["from"] == "runner"
+    assert question["intent"] == TERMS["test"] and question["end_state"] == TERMS["stop"]
+    assert all(value in question["question"] for value in RESULT.values())
+    assert question["options"] == ["Continue", "Change course", "Stop"]
+    assert result["metadata"][PATH]["report"] == {
+        **RESULT, "by": "runner", "question_id": result["metadata"][QUESTION]["id"],
+    }
+    review = {"question_key": question["key"], "choice": 2, "op": "review-1"}
+    answered = reviewer.answer("try", "Split the cases", **review)
+    answer = {"choice": 2, "text": "Split the cases", "by": "review-svc"}
+    assert answered["metadata"][PATH]["report"]["answer"] == answer
+    assert worker.inbox()["answered"][0]["answer"] == answer
+    assert answered["status"] == "waiting" and answered["waiting_on"] == "runner"
+    assert not reviewer.inbox()["to_answer"] and worker.take() is None
+    worker.resume("try", expected_version=answered["version"])
+    worker.ask("try", "Which partition?", to="critic")
+    later = worker.get("try")
+    assert later["metadata"][PATH]["report"]["answer"] == answer
+    assert worker.report("try", **RESULT, expected_version=version, op="report-1") == result
+    assert reviewer.answer("try", "Split the cases", **review) == answered
+    assert worker.get("try") == later
+    reviewer.answer("try", "Use the smaller set")  # Ordinary question remains ordinary.
+    version2 = worker.get("try")["version"]
+    second = worker.report("try", "inconclusive", evidence="Not enough cases", ref="run:case:8",
+                           expected_version=version2)
+    assert second["metadata"][PATH]["report"]["signal"] == "inconclusive"
+    assert "answer" not in second["metadata"][PATH]["report"]
+    assert "run:case:7" in second["notes"][0]["text"]
+    assert "Split the cases" in second["notes"][1]["text"]
+    with pytest.raises(DomainError, match="question changed"):
+        reviewer.answer("try", choice=3, question_key=question["key"])
+    assert worker.get("covered") == before
+
+
+def test_only_named_reviewer_with_current_key_can_reply(team):
+    worker, reviewer = team
+    version = start(worker)
+    submitted = worker.report("try", **RESULT, expected_version=version)
+    key = reviewer.inbox()["to_answer"][0]["key"]
+    outsider = Tasks(worker.engine, actor="outsider")
+    for actor, args in [
+        (reviewer, {"question_key": None}),
+        (reviewer, {"make_standing": True, "grant_scope": "any"}),
+        (outsider, {}),
+        (outsider, {"heard_from": "critic"}),
+        (worker, {"heard_from": "review"}),
+        (reviewer, {"heard_from": "review"}),
+    ]:
+        with pytest.raises(DomainError):
+            actor.answer("try", choice=1, **{"question_key": key, **args})
+        assert worker.get("try") == submitted
+    assert not worker.grants()
+    assert reviewer.answer("try", "Need a new test", question_key=key)["status"] == "waiting"
+
+
+def test_report_conflicts_do_not_clobber_other_metadata_or_write_a_partial_note(team, monkeypatch):
+    worker, reviewer = team
+    version = start(worker)
+    original = worker.engine.batch
+
+    def race(*args, **kwargs):
+        monkeypatch.setattr(worker.engine, "batch", original)
+        reviewer.edit("try", metadata={**worker.get("try")["metadata"], "plugin": 3})
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(worker.engine, "batch", race)
+    with pytest.raises(DomainError) as exc:
+        worker.report("try", **RESULT, expected_version=version, op="one")
+    assert exc.value.code == "conflict"
+    changed = worker.get("try")
+    assert changed["metadata"]["plugin"] == 3 and changed["notes"] == []
+    version = changed["version"]
+    saved = worker.report("try", **RESULT, expected_version=version, op="one")
+    assert saved["metadata"]["plugin"] == 3 and len(saved["notes"]) == 1
+    for change in ({"signal": "supports"}, {"expected_version": version + 1}, {"ref": "other"}):
+        args = {**RESULT, "expected_version": version, "op": "one", **change}
+        with pytest.raises(DomainError) as exc:
+            worker.report("try", **args)
+        assert exc.value.code == "conflict"
+    assert worker.get("try") == saved
+
+
+def test_refused_final_update_rolls_back_note_and_lease_release(team):
+    worker, _ = team
+    start(worker)
+    # Occupy the final step's operation ID so the preceding note and release must roll back.
+    worker.note("try", "Prior note", op="submit:2:update")
+    held = worker.claim("try")
+    with pytest.raises(DomainError):
+        worker.report("try", **RESULT, expected_version=held["version"], op="submit")
+    assert worker.get("try") == held
+
+
+def test_report_requires_an_open_path_without_a_foreign_claim_or_pending_question(team):
+    worker, reviewer = team
+    ordinary = worker.add("An ordinary task", id="plain")
+    with pytest.raises(DomainError):
+        worker.report("plain", **RESULT, expected_version=ordinary["version"])
+    def refuses(item):
+        with pytest.raises(DomainError):
+            worker.report("try", **RESULT, expected_version=item["version"])
+        assert worker.get("try") == item
+
+    refuses(propose(worker))
+    reviewer.accept("try")
+    refuses(reviewer.claim("try"))
+    reviewer.release("try")
+    refuses(worker.ask("try", "Which set?", to="review"))
+    reviewer.answer("try", "The first")
+    refuses(worker.park("try"))
+    worker.resume("try")
+    refuses(worker.archive("try"))
+    worker.unarchive("try")
+    refuses(worker.done("try"))
+
+
+@pytest.mark.parametrize("change", [
+    {"test": " "}, {"test": ["x"]}, {"stop": "x" * 1001}, {"reviewer": 3},
+    {"minutes": True}, {"minutes": 0}, {"delegate": {}}, {"delegate": "missing"},
+    {"project": "missing"}, {"id": []}, {"delegate": "critic"},
+])
+def test_malformed_paths_do_not_create_work(team, change):
+    worker, _ = team
+    with pytest.raises(DomainError):
+        propose(worker, **change)
+    assert not worker.engine.list("default", kind="task")
+
+
+@pytest.mark.parametrize("change", [
+    {"expected_version": True}, {"expected_version": 0}, {"expected_version": None},
+    {"signal": []}, {"signal": "met"}, {"evidence": " "}, {"ref": "x" * 501}, {"ref": 1},
+])
+def test_bad_report_inputs_do_not_write(team, change):
+    worker, _ = team
+    version = start(worker)
+    with pytest.raises(DomainError):
+        worker.report("try", **{**RESULT, "expected_version": version, **change})
+    assert worker.get("try")["version"] == version
+
+
+def test_self_review_cannot_use_an_alias(team):
+    worker, reviewer = team
+    version = start(worker)
+    with pytest.raises(DomainError) as error:
+        reviewer.report("try", **RESULT, expected_version=version)
+    assert error.value.code == "forbidden" and worker.get("try")["version"] == version
+
+
+def test_authenticated_actor_wins_over_local_labels_and_workspace_isolation_holds(team):
+    worker, _ = team
+    auth = {
+        "runner": {"workspace": "default", "principal": "runner"},
+        "critic": {"workspace": "default", "principal": "critic"},
+    }
+    with TestClient(create_app(worker.engine, auth)) as http, (
+        Client("http://testserver", "runner", transport=http._transport)
+    ) as running, Client("http://testserver", "critic", transport=http._transport) as reviewing:
+        remote = Tasks(running, actor="critic")
+        checker = Tasks(reviewing, actor="runner")
+        version = start(remote)
+        asked = remote.report("try", **RESULT, expected_version=version, op="result")
+        assert asked["metadata"][PATH]["report"]["by"] == "runner"
+        assert asked["notes"][-1]["author"] == "runner"
+        key = checker.inbox()["to_answer"][0]["key"]
+        with pytest.raises(DomainError):
+            remote.answer("try", choice=3, question_key=key)
+        checked = checker.answer("try", choice=1, question_key=key)
+        assert checked["metadata"][PATH]["report"]["answer"]["by"] == "critic"
+        assert remote.report("try", **RESULT, expected_version=version, op="result") == asked
+    assert not worker.engine.list("other")
+
+
+def test_path_brief_never_exposes_non_path_data_or_crashes_on_untrusted_metadata(team):
+    from daymark.paths import path_brief
+
+    worker, _ = team
+    assert path_brief(propose(worker)) == TERMS
+    for bad in ([], True, "x", {}, {**TERMS, "report": {}}, {**TERMS, "reviewer": []}):
+        assert path_brief({"metadata": {PATH: bad}}) is None
+    for bad in (None, [], {"metadata": 2}, {"metadata": {"unrelated": {}}}):
+        assert path_brief(bad) is None
+
+
+def test_reviewer_receives_exact_labels_and_old_keys_cannot_approve_edited_terms(team):
+    worker, _ = team
+    inbox_label = "review:queue/7"
+    reviewer = Tasks(worker.engine, actor=inbox_label)
+    propose(worker, reviewer=inbox_label)
+    version = worker.accept("try")["version"]
+    saved = worker.report("try", "supports", evidence="Matched", ref="https://example.invalid/#a",
+                          expected_version=version)
+    question, = reviewer.inbox()["to_answer"]
+    assert "https://example.invalid/#a" in question["question"]
+    changed = worker.edit("try", metadata={
+        **saved["metadata"], PATH: {**saved["metadata"][PATH], "stop": "Something different"},
+    })
+    with pytest.raises(DomainError) as exc:
+        reviewer.answer("try", choice=1, question_key=question["key"])
+    assert exc.value.code == "conflict" and worker.get("try") == changed
+
+
+def test_simultaneous_same_operation_id_from_different_reporters_cannot_merge(team, monkeypatch):
+    worker, _ = team
+    version = start(worker)
+    other = Tasks(worker.engine, actor="other-runner")
+    submit = {**RESULT, "expected_version": version, "op": "result"}
+    original = worker.engine.batch
+
+    def race(*args, **kwargs):
+        monkeypatch.setattr(worker.engine, "batch", original)
+        other.report("try", **submit)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(worker.engine, "batch", race)
+    with pytest.raises(DomainError) as exc:
+        worker.report("try", **submit)
+    assert exc.value.code == "conflict"
+    task = worker.get("try")
+    assert len(task["notes"]) == 1 and task["metadata"][PATH]["report"]["by"] == "other-runner"
+
+
+def test_blank_reporter_is_refused_before_it_can_strand_a_review(team):
+    worker, _ = team
+    version = start(worker)
+    with pytest.raises(DomainError):
+        Tasks(worker.engine, actor=" ").report("try", **RESULT, expected_version=version)
+    assert worker.get("try")["version"] == version
+
+
+def test_unavailable_delegate_is_not_an_inbox(team):
+    worker, _ = team
+    worker.archive("run")
+    with pytest.raises(DomainError):
+        propose(worker, delegate="run")
+    assert not worker.engine.list("default", kind="task")
+
+
+def test_reporting_does_not_trust_a_fast_client_clock_for_a_live_lease(team):
+    from datetime import timedelta
+
+    worker, _ = team
+    start(worker)
+    held = worker.claim("try")
+    fast_clock = Tasks(worker.engine, actor="another", now=worker.now() + timedelta(days=1))
+    with pytest.raises(DomainError) as exc:
+        fast_clock.report("try", **RESULT, expected_version=held["version"])
+    assert exc.value.code == "conflict" and worker.get("try") == held
+
+
+@pytest.mark.parametrize("choice", [1, 2, 3, None])
+def test_only_explicit_continue_returns_a_reviewed_path_to_the_queue(team, choice):
+    worker, admin = team
+    worker.project("Workshop", id="work", preset="product")
+    propose(worker, project="work", delegate="runner")
+    admin.accept("try")
+    worker.move("try", stage="building")
+    held = worker.take(project="work")
+    assert held["id"] == "try"
+    worker.report("try", **RESULT, expected_version=held["version"])
+    key = admin.inbox()["to_answer"][0]["key"]
+    # Free text that looks like a choice still requires an explicit decision.
+    reply = {"text": "Continue" if choice is None else None, "choice": choice,
+             "question_key": key, "op": "decision"}
+    answer = admin.answer("try", **reply)
+    assert worker.inbox()["answered"][0]["answer"]["choice"] == choice
+    assert answer["metadata"][PATH]["report"]["answer"]["by"] == "review-svc"
+    if choice == 1:
+        assert answer["status"] == "open" and answer["waiting_on"] is None
+    else:
+        assert answer["status"] == "waiting" and answer["waiting_on"] == "runner"
+        assert worker.inbox()["to_do"] == []
+        assert worker.ready(project="work") == [] and worker.take(project="work") is None
+        assert worker.show("try")["whose_move"]["actor"] == "runner"
+        worker.resume("try", expected_version=answer["version"])
+    assert [item["id"] for item in worker.ready(project="work")] == ["try"]
+    taken = worker.take(project="work")
+    assert taken["id"] == "try" and taken["claimed_by"] == "runner"
+    assert admin.answer("try", **reply) == answer and worker.get("try") == taken
+
+
+@pytest.mark.parametrize("verb", ["done", "cancel"])
+def test_a_stopped_path_can_close_without_resuming_or_changing_a_condition(team, verb):
+    worker, reviewer = team
+    worker.report("try", **RESULT, expected_version=start(worker))
+    key = reviewer.inbox()["to_answer"][0]["key"]
+    reviewer.answer("try", choice=3, question_key=key)
+    assert worker.get("try")["status"] == "waiting"
+    assert getattr(worker, verb)("try")["status"] in {"completed", "cancelled"}
+    assert worker.get("covered")["condition"] == "unknown"
+
+
+@pytest.mark.parametrize("verb", ["done", "cancel", "park", "archive", "wait"])
+def test_late_review_does_not_reopen_a_closed_path_or_replace_a_new_wait(team, verb):
+    worker, reviewer = team
+    worker.report("try", **RESULT, expected_version=start(worker))
+    key = reviewer.inbox()["to_answer"][0]["key"]
+    changed = worker.wait("try", "provider") if verb == "wait" else getattr(worker, verb)("try")
+    with pytest.raises(DomainError) as exc:
+        reviewer.answer("try", choice=3, question_key=key)
+    assert exc.value.code == "conflict" and worker.get("try") == changed

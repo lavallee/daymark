@@ -15,6 +15,15 @@ def _daymark_bin() -> str:
     return str(candidate) if candidate.exists() else "daymark"
 
 
+def test_outcome_paths_example() -> None:
+    output = subprocess.check_output(
+        [sys.executable, str(REPO_ROOT / "examples/outcome-paths.py")], text=True,
+    )
+    assert "edge · against" in output and "sample · supports" in output
+    assert "sample · waiting" in output and "least · met" in output
+    assert "before explicitly closing" in output
+
+
 def test_python_embedded_example() -> None:
     script = REPO_ROOT / "examples" / "python-embedded.py"
     result = subprocess.run(

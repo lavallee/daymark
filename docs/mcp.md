@@ -18,9 +18,9 @@ retain their timezone. The current service takes `day_zone` on
 
 ## Connect two agents in five minutes
 
-This walkthrough uses Daymark 0.14.1. Install it from the tag or start in
+This walkthrough uses Daymark 0.15.0. Install it from the tag or start in
 the checkout or unpacked source archive containing this guide. The steps
-below expect `daymark --version` to report `0.14.1`.
+below expect `daymark --version` to report `0.15.0`.
 
 ```sh
 uv sync
@@ -438,3 +438,30 @@ distinguishes `seen` from `answered`/`picked_up`, and includes `write_guards`
 urgency first. Guard replies and pickups on existing verbs with
 `expected_version` on `daymark_act` (`note`, `claim`, `release`, `done`,
 `wait`, `resume`) and `question_key` on `answer`. [Handoff and steering](handoff-steering.md)
+
+## Shared outcomes
+
+Use `daymark_view` with `{"view":"guide","json":true}` to see one suggested
+move per open goal. Add `"id":"tiles"` to compare all paths to a goal.
+`by` selects a participant's perspective. It grants no authority. Guide
+reads cover the workspace. Use `explore` with `scope` for a narrower request.
+
+These are `daymark_act` argument examples. Replace IDs, versions, keys and
+tokens with the values you actually read. Use a new `op` for a new decision.
+
+| Intent | Arguments |
+|---|---|
+| Define a condition | `{"action":"condition","id":"tiles","text":"The bound holds","op":"define-1"}` |
+| Connect a task | `{"action":"link","id":"existing","on":"cover","expected_version":2,"op":"link-1"}` |
+| Propose a path | `{"action":"path","id":"cover","text":"Check small totals","test":"Try 5 through 7","stop":"Any gap","recipient":"reader","op":"path-1"}` |
+| Report an observation | `{"action":"report","id":"sample","signal":"against","evidence":"7 is missing","ref":"check:edge:7","expected_version":3,"op":"result-1"}` |
+| Reply as reviewer | `{"action":"answer","id":"sample","choice":2,"text":"Check 8 through 10","question_key":"KEY","op":"reply-1"}` |
+| Assess separately | `{"action":"assess","id":"cover","state":"unmet","text":"The cutoff 5 fails","set":["check:edge:7"],"expected_version":1,"op":"verdict-1"}` |
+
+`condition` accepts a `set` of prerequisite IDs. `path` takes optional
+`delegate`, `project`, `minutes` and `source`. It creates a proposal. A
+decider reads `show` and uses `accept` with the review token before work.
+`report` accepts `supports`, `against` or `inconclusive`. The reviewer reads
+`inbox` and uses the current question key. Only Continue (1) returns work
+to its prior move. Change course (2), Stop (3) and text alone put the task
+on hold. See [the team guide](outcome-paths.md) for trust and replay limits.

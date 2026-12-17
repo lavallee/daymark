@@ -4,6 +4,45 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-17
+
+### Coordination for shared outcomes
+
+- `guide` recommends a contribution per open goal. `guide GOAL` compares
+  conditions, unlinked work, claims, holds, test results and the latest
+  review of each path. These are read-only heuristics across the selected
+  workspace. Keep scope-limited requests on `explore --scope`.
+- `link` adds a condition to an open or waiting task at its displayed version.
+  `path` proposes a test, a stop rule and a reviewer. A source reference can
+  connect work to a conversation without copying it or changing its state.
+- `report` records supporting, contrary or inconclusive evidence and hands the
+  task to a different participant in one atomic operation. The named reviewer
+  must use the current key. Only Continue restores the previous move. Change
+  course, Stop and text-only replies hold work for explicit disposition.
+  Pending reviews stay out of daily opening's execution list.
+- Python, CLI and MCP expose these reads and actions. `GET /v1/guide` serves
+  the authenticated view. Clients send writes through existing versioned
+  operations. See [the walkthrough](docs/outcome-paths.md).
+
+### Before upgrading
+
+- The stored schema is unchanged. The new conventions use optional metadata
+  on ordinary tasks and conditions. Upgrade all clients participating in
+  path reviews together. An older client or a low-level write can bypass the
+  review convention. Actor names in an embedded workspace require trust.
+- `assess` accepts repeated `--ref` and an optional `--if-version`. New
+  assessments record their version. A later note or title edit no longer
+  consumes a request to reassess finished work. Older records expose state
+  transitions but can lack markers for repeated judgments of the same state.
+  Python callers should pass a list or tuple of nonblank references.
+- `assess`, `set_bottleneck` and `bank_keep` rebuild their edits on a
+  conflicting write or reject a stale explicit version. A combined assessment
+  and note now records its final result under the caller's operation ID.
+  Existing two-step receipts still replay. Passing `None` as the condition to
+  `set_bottleneck` clears the pin.
+- Documentation release checks cover the comparison page's version and
+  post-verification analytics step. The proof example runs offline in memory.
+
 ## [0.14.1] — 2026-12-15
 
 Work handed over must arrive, and a retry must not change the answer. No

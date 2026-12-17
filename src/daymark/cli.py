@@ -56,7 +56,7 @@ SIMPLE = {
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
     "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "ritual", "overlay", "sync", "plan", "move", "changes", "goal", "goals",
     "intake", "triage", "roadmap", "handoff", "bank", "obviate",
-    "tree", "advise", "profile", "strategies", "condition", "assess", "explore",
+    "tree", "advise", "profile", "strategies", "condition", "assess", "explore", "guide", "path", "report", "link",
 }  # fmt: skip
 
 
@@ -662,6 +662,32 @@ def _simple_commands(sub) -> None:
     assess.add_argument("id")
     assess.add_argument("state", choices=STATES)
     assess.add_argument("--evidence", metavar="TEXT", help="What shows it")
+    assess.add_argument("--if-version", type=int, metavar="N", help="Require the displayed condition version")
+    assess.add_argument("--ref", action="append", help="Replace evidence references (repeatable)")
+    guide = add("guide", "What each participant can do next for a goal, with reasons and evidence")
+    guide.add_argument("goal", nargs="?", help="Goal ID. Omit for one move per open goal")
+    guide.add_argument("--for", dest="for_", metavar="WHO", help="Participant perspective (default: --as)")
+    link = add("link", "Connect existing work to a condition without replacing its other links", writes=True)
+    link.add_argument("id", help="Task ID")
+    link.add_argument("condition", help="Condition ID")
+    link.add_argument("--if-version", required=True, type=int, metavar="N", help="Reviewed task version")
+    path = add("path", "Propose a testable path toward a condition for a decision", writes=True)
+    path.add_argument("condition", help="Condition ID")
+    path.add_argument("title")
+    path.add_argument("--test", required=True, help="What to try and what would count as evidence")
+    path.add_argument("--stop", required=True, help="What would make the team change course")
+    path.add_argument("--reviewer", required=True, help="Who should independently check a result")
+    path.add_argument("--delegate", metavar="WHO", help="Registered worker if accepted")
+    path.add_argument("--project", help="Project ID")
+    path.add_argument("--minutes", type=int, help="Estimated effort")
+    path.add_argument("--source", help="Origin system:kind:id, unique in this workspace")
+    path.add_argument("--id", help="Choose the proposal ID")
+    report = add("report", "Record a result and ask the path reviewer in their inbox", writes=True)
+    report.add_argument("id", help="Path task ID")
+    report.add_argument("signal", choices=("supports", "against", "inconclusive"))
+    report.add_argument("--evidence", required=True, help="What was observed")
+    report.add_argument("--ref", required=True, help="A reference the reviewer can check")
+    report.add_argument("--if-version", required=True, type=int, metavar="N", help="Reviewed path version")
     explore = add("explore", "A goal's conditions: what is met, what is next, where nothing moves")
     explore.add_argument("goal", nargs="?", help="Goal ID (default: every goal)")
     _scope_filter(explore, "Show conditions and named links only in this scope")
@@ -1094,7 +1120,20 @@ def _simple(args, engine) -> int:
             )
         )  # fmt: skip
     elif name == "assess":
-        entity(tasks.assess(args.id, args.state, evidence=args.evidence, op=op))
+        entity(tasks.assess(args.id, args.state, evidence=args.evidence, evidence_refs=args.ref,
+                            expected_version=args.if_version, op=op))
+    elif name == "guide":
+        view = tasks.guide(args.goal, for_actor=args.for_)
+        out(view, render.guide_text(view))
+    elif name == "link":
+        entity(tasks.link(args.id, args.condition, expected_version=args.if_version, op=op))
+    elif name == "path":
+        entity(tasks.path(args.condition, args.title, test=args.test, stop=args.stop,
+                          reviewer=args.reviewer, delegate=args.delegate, project=args.project,
+                          minutes=args.minutes, source=args.source, id=args.id, op=op))
+    elif name == "report":
+        entity(tasks.report(args.id, args.signal, evidence=args.evidence, ref=args.ref,
+                            expected_version=args.if_version, op=op))
     elif name == "explore":
         view = tasks.explore(args.goal, scope=scope)
         out(view, render.explore_text(view))
@@ -1580,7 +1619,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             args.db = found or "daymark.sqlite3"
         if (args.command == "show" and args.forecast is not None) or (
-            args.command == "handoff" and (args.url or args.db != ":memory:")
+            args.command in {"handoff", "guide"} and (args.url or args.db != ":memory:")
         ):
             args.read_only = True
         if args.command in {"backup", "restore"}:

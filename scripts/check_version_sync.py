@@ -14,6 +14,7 @@ DOC_FILES = (
     "llms.txt",
     "docs/llms.txt",
     "docs/index.html",
+    "docs/vs-beads-and-linear.html",
     "docs/mcp.md",
     "docs/agents.md",
     "skills/daymark/SKILL.md",

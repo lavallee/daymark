@@ -48,7 +48,7 @@ _DATE_FORMS = "YYYY-MM-DD[THH:MM], today/tomorrow/fri/+Nd/+Nw/+Nm."
 _ACTIONS = [
     "done", "skip", "cancel", "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim",
     "release", "take", "note", "wait", "resume", "defer", "block", "unblock", "forget",
-    "focus", "unfocus", "move", "assess", "use_profile", "restore_profile", "remind",
+    "focus", "unfocus", "move", "condition", "link", "path", "report", "assess", "use_profile", "restore_profile", "remind",
     "ask", "answer", "followup", "seen", "park", "intake", "triage", "bank", "bank_keep", "obviate",
 ]  # fmt: skip
 
@@ -62,8 +62,8 @@ TOOLS = [
     {
         "name": "daymark_view",
         "annotations": {"readOnlyHint": True},
-        "description": 'json=data. scope ""=unscoped. show id/source/forecast. ready project/explain. agenda local_day. '
-        "find source+scope. bank mode,fit,move. triage project. advise set/drop. profiles strategy. watch id/after/by. inbox/digest by=actor. handoff project/by/after.",
+        "description": 'json=data. scope ""=unscoped. show id/source. ready explain. '
+        "guide [id=goal]. inbox/digest/guide by=actor. handoff project/by/after.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -73,6 +73,7 @@ TOOLS = [
                         "ready",
                         "advise",
                         "profiles",
+                        "guide",
                         "explore",
                         "agenda",
                         "activity",
@@ -167,10 +168,10 @@ TOOLS = [
     },
     {
         "name": "daymark_act",
-        "description": "note/done/release:text. wait:on/until. defer:until. block/unblock:on. "
-        "take:no id. move:stage,place=after:ID|before:ID|first|last. assess:state/text. "
-        "remind:when,recipient. intake:text=title,project,source,set=K=V,disposition=bank. triage:disposition,stage. "
-        "bank:recheck_after,about. bank_keep. obviate:by,evidence. ask:text,recipient,set,choice=rec. answer:text/choice,question_key. followup:text,when=2h. use_profile:id/set/drop. restore_profile:id+expected_version.",
+        "description": "note/done/release:text. wait:on/until. block:on. move:stage/place. "
+        "ask:text,recipient,set. answer:text/choice,question_key. condition:id=goal,text. link:on=condition,expected_version. "
+        "path:id=condition,text,test,stop,recipient. report:signal,evidence,ref,expected_version. "
+        "assess:state,text. See daymark_prime.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -199,6 +200,7 @@ TOOLS = [
                 "stage": {"type": "string"},
                 "place": {"type": "string"},
                 "by": {"type": "string"},
+                **{k: {"type": "string"} for k in ("test", "stop", "delegate", "signal", "ref")},
                 "evidence": {"type": "string"},
                 "about": {"type": "array", "items": {"type": "string"}},
                 "recheck_after": {"type": "string"},
@@ -254,6 +256,7 @@ _VIEW_ARGS = {
     "ready": {"limit", "move", "scope", "explain", "context", "project"},
     "advise": {"context", "scope", "profile", "set", "drop"},
     "profiles": {"profile", "strategy"},
+    "guide": {"id", "by"},
     "explore": {"id", "scope"},
     "agenda": {"days", "scope", "context", "deadlines", "local_day"},
     "activity": {"after", "limit"},
@@ -292,7 +295,11 @@ _ACT_ARGS = {
     "seen": {"recipient", "expected_version"},
     "block": {"on"},
     "unblock": {"on"},
-    "assess": {"state", "text"},
+    "link": {"on", "expected_version"},
+    "condition": {"text", "set"},
+    "path": {"text", "test", "stop", "recipient", "delegate", "project", "minutes", "source"},
+    "report": {"signal", "evidence", "ref", "expected_version"},
+    "assess": {"state", "text", "expected_version", "set"},
     "claim": {"minutes", "expected_version"},
     "move": {"stage", "place"},
     "park": {"text", "expected_version", "review_token"},
@@ -347,13 +354,15 @@ def _validate_arguments(name, args):
         verb = args["action"]
         required = {
             "note": ("text",), "wait": ("on",), "remind": ("when", "recipient"),
+            "link": ("on", "expected_version"), "condition": ("text",), "path": ("text", "test", "stop", "recipient"),
+            "report": ("signal", "evidence", "ref", "expected_version"),
             "ask": ("text", "recipient"), "followup": ("text", "when"),
             "restore_profile": ("expected_version",),
             "defer": ("until",), "block": ("on",), "unblock": ("on",), "assess": ("state",),
             "intake": ("text", "project"), "obviate": ("by", "evidence"),
         }.get(verb, ())
         allowed = _ACT_ARGS.get(verb, set()) | {"action", "op"}
-        if verb in {"accept", "dismiss", "forget", "undo", "wait", "resume", "restore_profile", "note", "claim"} and "expected_version" in args:
+        if verb in {"accept", "dismiss", "forget", "undo", "wait", "resume", "restore_profile", "note", "claim", "assess", "report", "link"} and "expected_version" in args:
             _validate_value(
                 "expected_version", args["expected_version"], {"type": "integer", "minimum": 1}
             )
@@ -481,8 +490,21 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
             item = tasks.defer(id, args["until"], op=op)
         elif action in {"block", "unblock"}:
             item = getattr(tasks, action)(id, args["on"], op=op)
+        elif action == "condition":
+            item = tasks.condition(args["text"], goal=id, requires=args.get("set"), op=op)
+        elif action == "link":
+            item = tasks.link(id, args["on"], expected_version=args["expected_version"], op=op)
+        elif action == "path":
+            item = tasks.path(id, args["text"], test=args["test"], stop=args["stop"],
+                              reviewer=args["recipient"], delegate=args.get("delegate"),
+                              project=args.get("project"), minutes=args.get("minutes"),
+                              source=args.get("source"), op=op)
+        elif action == "report":
+            item = tasks.report(id, args["signal"], evidence=args["evidence"], ref=args["ref"],
+                                expected_version=args["expected_version"], op=op)
         elif action == "assess":
-            item = tasks.assess(id, args["state"], evidence=args.get("text"), op=op)
+            item = tasks.assess(id, args["state"], evidence=args.get("text"),
+                                evidence_refs=args.get("set"), expected_version=args.get("expected_version"), op=op)
         elif action == "claim":
             item = tasks.claim(id, minutes=args.get("minutes", 60), op=op, expected_version=args.get("expected_version"))
         elif action == "move":
@@ -683,6 +705,8 @@ def handle(tasks, message, *, context=None, protocol=_PROTOCOLS[-1], read_only=F
                     result["structuredContent"].update(render.reminder_fields(value))
                 if reports_assignee:
                     result["structuredContent"]["assignee_id"] = value.get("assignee_id")
+                if name == "daymark_act" and arguments["action"] in {"link", "path"}:
+                    result["structuredContent"]["advances"] = value["advances"]
                 if value.get("archived"):
                     result["structuredContent"]["archived"] = True
                 if name == "daymark_act" and arguments["action"] in {"take", "claim", "release"}:

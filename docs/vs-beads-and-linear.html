@@ -63,7 +63,7 @@
     color: var(--ink);
     border-left: 3px solid var(--stbd);
   }
-  .adm-panel-meta { font: 500 12px/1.2 var(--data); color: var(--sounding); }
+  .adm-panel-meta { font: 500 12px/1.2 var(--data); color: var(--mist); }
   .tok-dim { color: var(--sounding); }
   .tok-hi { color: var(--magenta-d); }
   .tok-c { color: var(--sounding); }
@@ -87,7 +87,7 @@
       <a class="adm-brand" href="./">
         <img src="lyra-forge-favicon.svg" alt="" width="28" height="28">
         <span class="adm-brand-name">daymark</span>
-        <span class="adm-ver">v0.14.1</span>
+        <span class="adm-ver">v0.15.0</span>
       </a>
       <div class="adm-nav-links">
         <a href="./">Overview</a>
@@ -279,7 +279,7 @@
             <h3>Multi-agent <code>inbox --for</code> with typed <code>ask</code> / <code>answer</code> decisions</h3>
           </div>
           <p>
-            When an agent hits a gate only a person can clear, it files a structured ask (<code>--to</code>, <code>--kind approve|choose|input</code>, <code>--option</code>, <code>--recommend</code>, <code>--intent</code>) and chains downstream work behind it with <code>--after</code>. The person reads <code>daymark inbox --for marc</code>, replies once with <code>daymark answer --choice 1</code>, and the blocked agent task immediately surfaces in <code>daymark ready --move agent</code>.
+            When an agent hits a gate only a person can clear, it files a structured ask (<code>--to</code>, <code>--kind approve|choose|input</code>, <code>--option</code>, <code>--recommend</code>, <code>--intent</code>) and chains downstream work behind it with <code>--after</code>. The person reads <code>daymark inbox --for owner</code>, replies once with <code>daymark answer --choice 1</code>, and the blocked agent task immediately surfaces in <code>daymark ready --move agent</code>.
           </p>
         </li>
         <li class="adm-row">
@@ -316,10 +316,10 @@
         <div class="adm-panel-body">
 <pre><span class="tok-dim">$</span> <span class="tok-hi">daymark init --here</span>
 <span class="tok-dim">$</span> <span class="tok-hi">daymark --as agent-a add "Approve DNS cutover" --id unlock-dns --move answer</span>
-<span class="tok-dim">$</span> <span class="tok-hi">daymark --as agent-a ask unlock-dns "Approve cutover now?" --to marc --kind approve --option "Approve" --option "Hold" --recommend 1</span>
+<span class="tok-dim">$</span> <span class="tok-hi">daymark --as agent-a ask unlock-dns "Approve cutover now?" --to owner --kind approve --option "Approve" --option "Hold" --recommend 1</span>
 <span class="tok-dim">$</span> <span class="tok-hi">daymark --as agent-a add "Run docs cutover" --id deploy-docs --after unlock-dns --move agent</span>
-<span class="tok-dim">$</span> <span class="tok-hi">daymark inbox --for marc</span>
-<span class="tok-dim">$</span> <span class="tok-hi">daymark --as marc answer unlock-dns "Approved." --choice 1 &amp;&amp; daymark --as marc done unlock-dns</span>
+<span class="tok-dim">$</span> <span class="tok-hi">daymark inbox --for owner</span>
+<span class="tok-dim">$</span> <span class="tok-hi">daymark --as owner answer unlock-dns "Approved." --choice 1 &amp;&amp; daymark --as owner done unlock-dns</span>
 <span class="tok-dim">$</span> <span class="tok-hi">daymark ready --move agent --json</span>
 <span class="tok-c"># deploy-docs is now unblocked and ready for any agent to claim</span></pre>
         </div>

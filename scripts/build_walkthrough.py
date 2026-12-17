@@ -1,6 +1,7 @@
 """Rebuild the offline walkthrough from a synthetic workspace using Daymark's public verbs."""
 
 import argparse
+import runpy
 from html import escape
 from pathlib import Path
 
@@ -77,6 +78,30 @@ def situations(store):
     return "\n".join(out)
 
 
+def shared_outcome():
+    example = PAGE.parents[1] / "examples/outcome-paths.py"
+    scenes = runpy.run_path(str(example))["scenes"]
+    out = [
+        '<section aria-labelledby="paths"><h2 id="paths">When a counterexample changes the plan</h2>',
+        "<p>Two agents try to find the smallest number from which every whole number can be "
+        "made by adding 3s and 5s. One starts at 5. The other checks for a gap. Follow the "
+        "same proposal through three views from a simulated team.</p>",
+    ]
+    for i, (question, actor, lines) in enumerate(scenes()):
+        out.extend([
+            f'<details name="paths-example"{" open" if i == 0 else ""}>',
+            f"<summary>{escape(question)}</summary>",
+            f"<p>From <code>daymark --as {escape(actor)} guide tiles</code></p>",
+            "<pre><code>" + escape("\\n".join(lines)) + "</code></pre></details>",
+        ])
+    out.append(
+        '<p>8 = 3 + 5, 9 = 3 + 3 + 3 and 10 = 5 + 5. Add 3 to get the next three totals. '
+        'The gap at 7 rules out any smaller cutoff. '
+        '<a href="outcome-paths.md">Read the team guide</a>.</p></section>'
+    )
+    return "\\n".join(out)
+
+
 def walkthrough():
     store = Store(":memory:")
     try:
@@ -120,6 +145,7 @@ def walkthrough():
         store.close()
     out = [
         BEGIN,
+        shared_outcome(),
         '<section aria-labelledby="walkthrough"><h2 id="walkthrough">Plan an event</h2>',
         (
             "<p>It is May 1. The venue needs a deposit by May 8. The invitation needs a draft "

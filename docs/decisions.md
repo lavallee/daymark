@@ -404,3 +404,21 @@ every message can start a turn. No code was copied.
 | A person's view | A per-reader seen mark, monotonic, no event; the digest reads without marking | chirp keeps unread for people and cursors for agents apart, and background reads never mark. A digest that marked would hide what the person did not read. |
 | Summary caps | Up to eight tasks, three names each, 100 characters of the latest words | TalkTo's held-message summary uses the same shape. A digest must stay readable on a phone. |
 | Not adopted | A self-editing board; webhooks that retry forever unsigned; a post count called a standup; agent-to-agent direct chats | Daymark keeps kernel rules out of reach of agents, and messages hang off a task. |
+
+## Steering a shared outcome
+
+Decision date 2026-12-17. These defaults are reversible. The approach is
+a design hypothesis. A synthetic exercise demonstrates the handoff, with
+no estimate of its effect on a team's real outcomes.
+
+| Choice | Default | Reason |
+|---|---|---|
+| Evidence for a goal | A separate condition, assessed explicitly | A failed attempt can supply the decisive counterexample. A task count cannot express it. |
+| First contribution | `guide` offers one move per open goal. `guide GOAL` shows the competing routes and already available work. | A participant should be able to find a contribution before receiving an assignment. A read has no side effects. |
+| Reuse | `link` adds one `advances` edge. `path` creates an inert proposal with a test, stopping rule and reviewer. | A plan may already exist. Copying creates competing owners. |
+| Handoff | `report` uses the task's existing question and returns its claim. Daily opening excludes pending path reviews from execution. | A review needs one named reader. It should not compete with a one-click completion action. |
+| Who may review | The named reviewer with the current key, distinct from the reporter. No relay or grant. | A separate judgment is necessary for a disputed claim. Local actor labels still require trust. Ordinary questions retain their existing rules. |
+| What resumes work | Only an explicit Continue. A note, Change course or Stop waits on the reporter. | A worker must not pick up a stopped experiment simply because a person answered. A hold is reversible. |
+| Reassessment | Mark the version and optional evidence note of each new assessment. A later note does not consume the prompt. | Even an unchanged verdict is meaningful. For older records the view can recover state transitions, but cannot distinguish every same-state assessment from an ordinary edit. |
+| Storage | Optional `daymark.path` and `daymark.assessment` metadata, source references, ordinary task state and notes. No new kernel fields. | S08 favors a convention that uses existing invariants. Older clients and raw updates cannot enforce the new review convention. |
+| Retry | A combined update and evidence note uses the caller's operation ID on the final note. Reconstruct older payloads on retry. | A plain update sharing that ID must never silently reuse the first half of the pair. |

@@ -282,6 +282,10 @@ def read_view(tasks, args, *, read_only=False):
         data = tasks.digest(args.get("by"))
         return StructuredView(data) if structured else render.digest_text(data, mcp=True)
 
+    if view == "guide":
+        data = tasks.guide(args.get("id"), for_actor=args.get("by"))
+        return StructuredView(data) if structured else render.guide_text(data)
+
     if view == "explore":
         data = tasks.explore(args.get("id"), scope=args.get("scope"))
         return StructuredView(data) if structured else render.explore_text(data)

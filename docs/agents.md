@@ -3,7 +3,7 @@
 Daymark is where an agent keeps a person's tasks, plans and deadlines between
 sessions. This page is the whole everyday surface. All examples are synthetic.
 
-Check `daymark --version`. This guide accompanies `0.14.1`.
+Check `daymark --version`. This guide accompanies `0.15.0`.
 For the previous tagged CLI, use the [0.5.0 agent guide](https://github.com/lavallee/daymark/blob/v0.5.0/docs/agents.md).
 
 For a first integration, start with the session and reading sections below.
@@ -429,6 +429,29 @@ the preference receipt. Named saves and removals accept replay IDs as well.
 
 ## Goals and what must be true
 
+Read `daymark guide` for a suggested contribution per open goal. Use
+`daymark guide GOAL --for WHO` to see whose turn it is, what is blocked,
+unlinked work, opposing reports and their references. Both reads cover
+the workspace. Use scoped `explore` instead for a scope-limited request.
+The suggestions are a heuristic. [See the full team example](outcome-paths.md).
+
+Connect existing work with `daymark link TASK CONDITION --if-version N`.
+For uncertain work, use `daymark path CONDITION TITLE --test T --stop S
+--reviewer WHO`. Add `--delegate ACTOR` for a registered worker, `--project
+PROJECT`, `--minutes N`, or `--source system:kind:id` for an authorized
+reference. A source link leaves the original conversation alone. Read
+`show TASK` before a decision. A path is a proposal until accepted.
+
+Use `daymark report TASK supports|against|inconclusive --ref REF --evidence
+TEXT --if-version N`. The current task version guards the result and the
+release of any claim. The named reviewer uses `inbox` and `answer TASK
+--if-question KEY --choice N`. Choice 1 continues. Choice 2 (Change course),
+choice 3 (Stop) and free text leave work waiting on the reporter. The
+reviewer cannot be the reporter, relay a reply or grant standing authority.
+Use `assess CONDITION STATE --if-version N --evidence TEXT --ref REF` with
+the condition version to record the judgment separately. Repeat `--ref` as
+needed. Keep distinct operation IDs for each intent.
+
 Some planning is about what must be *true*, not what must be done. Record that
 as a condition on a goal, say how it stands, and link the work that moves it:
 
@@ -458,8 +481,8 @@ and what to spend on it, is for the person or the application using Daymark.
 2. **Assess from evidence.** `assess ID STATE --evidence TEXT`. Leave a
    condition `unknown` when nothing shows how it stands.
 3. **Give each next condition a move.** `explore` marks the conditions where
-   progress is possible now and says where nothing is moving one. Add or
-   propose a task with `--advances ID` for each. Three kinds of move need no
+   progress is possible now and says where nothing is moving one. Check
+   existing work first. Add or propose a task only where needed. Three kinds of move need no
    special field: to *investigate*, add a task that advances an unknown
    condition and say what you expect to learn; to *stop*, cancel the
    condition; to *reframe*, cancel it and record the condition that replaces
@@ -469,7 +492,7 @@ and what to spend on it, is for the person or the application using Daymark.
    ..."`. It does not assess the condition met.
 5. **Close the loop.** Completing a task never changes a condition. `explore`
    lists conditions `to reassess` when work that advances them finished
-   after they were last changed, and `done` names them. The actor planning
+   after their last recorded assessment, and `done` names them. The actor planning
    the goal reassesses each from the result, then plans the next move.
 
 ## Workspaces and scopes

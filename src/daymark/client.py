@@ -334,6 +334,11 @@ class Client:
                 raise DomainError("invalid", "The service did not confirm the requested deadline window")
         return data
 
+    def guide(self, goal: str | None = None, *, for_actor: str | None = None, now: Any = None) -> Any:
+        """Keep the workspace, actor identity, and entire snapshot on the server."""
+        return self._request("GET", "/v1/guide", params=self._params(
+            goal=goal, for_actor=for_actor, now=now))
+
     def explore(self, goal: str | None = None, *, now: Any = None, scope: str | None = None) -> Any:
         if scope is not None:
             self._require_filter("/v1/explore", "scope")

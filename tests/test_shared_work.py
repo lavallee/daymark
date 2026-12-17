@@ -215,7 +215,10 @@ def test_watch_filters_by_task_and_actor_and_skips_nothing(pair):
     Tasks(worker.engine, "w", actor="sam").note("report", "From sam")
     person.note("report", "From pat")
     clock = Clock()
-    watch = lambda **kw: worker.watch(timeout=1, sleep=clock.sleep, clock=clock, **kw)
+
+    def watch(**kw):
+        return worker.watch(timeout=1, sleep=clock.sleep, clock=clock, **kw)
+
     assert watch(ids=["report"], after=head)["event"]["actor"] == "sam"
     assert watch(ids=["report"], after=head, by="pat")["event"]["note"]["text"] == "From pat"
     assert watch(after=head)["event"]["id"] == "other"

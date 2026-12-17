@@ -403,6 +403,19 @@ def create_router(store: Any) -> APIRouter:
             filters["day_zone"] = day_zone
         return _invoke(store.agenda, identity(request).workspace, now=now, days=days, scope=scope, **filters)
 
+    @router.get("/guide", operation_id="daymark_v1_guide")
+    def guide(
+        request: Request,
+        goal: str | None = Query(None, min_length=1, max_length=128),
+        for_actor: str | None = Query(None, min_length=1, max_length=200),
+        now: str | None = Query(None, max_length=40),
+    ) -> Any:
+        from .tasks import Tasks
+
+        actor = identity(request)
+        tasks = Tasks(store, actor.workspace, actor=actor.principal, timezone="UTC", now=now)
+        return _invoke(tasks.guide, goal, for_actor=for_actor)
+
     @router.get("/explore", operation_id="daymark_v1_explore")
     def explore(
         request: Request,

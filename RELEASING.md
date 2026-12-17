@@ -40,7 +40,7 @@ This checklist covers a source release of `daymark-core` (import: `daymark`). Pa
 
    Verify the MIT license is included. Verify no private deployment report, database, export, local path, or credential appears in either archive. Inspect archive contents as well as filenames.
 5. Install the wheel into an empty environment outside this checkout and run the README quickstart. Check that importing `daymark` works without FastAPI, HTTPX, or Uvicorn. Repeat with the `service` extra for CLI and service smoke checks. Build a wheel from the sdist too: a checkout can hide missing source files.
-6. Run `artoo build .` and `artoo verify .`. Inspect the rendered landing page at phone and desktop widths. Use `artoo deploy . --dry-run` to inspect the public file set. Only the manifest's `docs` site root may be served.
+6. Run `uv run python scripts/check_version_sync.py`, `artoo build .` and `artoo verify .`. Inspect the rendered landing page at phone and desktop widths. Follow the post-verification step below in the disposable release checkout. Only the manifest’s `docs` site root may be served.
 
 CI must pass across its supported Python matrix. A local pass on one interpreter does not verify the matrix. Recheck these gates after any release-blocking fix, and retain sanitized evidence outside the publishable tree.
 
@@ -62,9 +62,16 @@ Release notes should state verified capabilities and known limits. Use a compari
 Publish web documentation only through this repository's Artoo artifact:
 
 ```sh
-artoo deploy . --dry-run
-artoo deploy .
+python3 scripts/inject_analytics.py docs
+artoo deploy . --dry-run --skip-build
+artoo deploy . --skip-build
 ```
+
+Keep the source and verified build offline. Inject analytics only after
+verification in the disposable release checkout. Check every staged HTML
+file for one copy of the configured script. A rebuild can lose the injection.
+Review the local branch commit and phone and desktop layouts before pushing.
+After publication confirm both the version and the script on the served pages.
 
 The configured adapter uses this repository's Git origin and the `gh-pages` branch. Confirm the origin is `lavallee/daymark` and verify the hosting setup before the first deployment. The manifest defaults to `push = false`; a deployment creates a local branch commit, and the release owner must review and push that branch to publish it. Do not enable or change hosting through a separate deployment mechanism. Review the staged public file set before publication.
 
