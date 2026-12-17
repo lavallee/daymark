@@ -51,7 +51,7 @@ def _print(value: Any) -> None:
 
 SIMPLE = {
     "prime", "activity", "ready", "agenda", "show", "add", "propose", "edit", "done", "skip", "cancel",
-    "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim", "take", "release", "note", "wait",
+    "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim", "take", "join", "swarm", "offer", "receive", "release", "note", "wait",
     "ask", "answer", "watch", "followup", "inbox", "digest", "seen",
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
     "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "ritual", "overlay", "sync", "plan", "move", "changes", "goal", "goals",
@@ -319,6 +319,23 @@ def _simple_commands(sub) -> None:
     claim.add_argument("id")
     claim.add_argument("--minutes", type=int, default=60, help="Claim length (default 60)")
     claim.add_argument("--if-version", type=int, metavar="N", help="Refuse if the task changed since this version")
+    offer = add("offer", "Print the portable JSON check for your live claim")
+    receive = add("receive", "Return a runner receipt for independent review")
+    for command in (offer, receive):
+        command.add_argument("id", metavar="TASK")
+        command.add_argument("--origin", required=True, metavar="URN", help="Configured coordinator source")
+        command.add_argument("--if-version", required=True, type=int, metavar="N", help="Original version of the claim")
+    receive.add_argument("--runner", required=True, metavar="URN", help="Expected runner source")
+    receive.add_argument("--file", required=True, metavar="RETURN.json", help="One UTF-8 return, or - for stdin")
+    swarm = add("swarm", "See who is working, outstanding reviews and one eligible contribution")
+    swarm.add_argument("--for", dest="for_", metavar="WHO", help="Participant perspective (default: --as)")
+    join = add("join", "Claim one ready agent task advancing this goal under a shared limit", writes=True)
+    join.add_argument("--minutes", type=int, default=60, help="Claim length (default 60)")
+    join.add_argument("--if-task", metavar="ID", help="Only claim the task shown by swarm")
+    join.add_argument("--if-version", type=int, metavar="N", help="Require this version of --if-task")
+    for command in (swarm, join):
+        command.add_argument("goal", help="Goal ID")
+        command.add_argument("--max-active", type=int, default=3, help="Agreed limit of 1 to 64 live claims (default 3)")
     take = add("take", "Claim one ready task explicitly delegated to an agent", writes=True)
     take.add_argument("--minutes", type=int, default=60, help="Claim length (default 60)")
     take.add_argument("--context", metavar="ID", help="Only take tasks tagged with this context")
@@ -946,7 +963,7 @@ def _simple_write(args):
         return args.id is not None  # Without an ID it is a read: it lists what awaits triage.
     if args.command == "bank":
         return args.words not in (["list"], ["pick"])  # Listing and picking read; they claim nothing.
-    return hasattr(args, "op")
+    return args.command == "receive" or hasattr(args, "op")
 
 
 def _simple(args, engine) -> int:
@@ -958,7 +975,7 @@ def _simple(args, engine) -> int:
     tasks = Tasks(engine, args.workspace, actor=args.actor, timezone=args.tz)
     now, name, as_json = tasks.now(), args.command, getattr(args, "json", False)
     op = getattr(args, "op", None)
-    if args.url and name != "profile" and _simple_write(args):
+    if args.url and name not in {"profile", "receive"} and _simple_write(args):
         op = args.retry_op = tasks._op_id(op)
 
     def out(value, text):
@@ -1125,6 +1142,23 @@ def _simple(args, engine) -> int:
     elif name == "assess":
         entity(tasks.assess(args.id, args.state, evidence=args.evidence, evidence_refs=args.ref,
                             expected_version=args.if_version, op=op))
+    elif name == "offer":
+        from .exchange import encode
+
+        print(encode(tasks.offer(args.id, origin=args.origin, expected_version=args.if_version)))
+    elif name == "receive":
+        from .exchange import LIMIT
+
+        if args.file == "-":
+            raw = sys.stdin.buffer.read(LIMIT + 1)
+        else:
+            with Path(args.file).open("rb") as file:
+                raw = file.read(LIMIT + 1)
+        entity(tasks.receive(args.id, raw, origin=args.origin, runner=args.runner,
+                             expected_version=args.if_version))
+    elif name == "swarm":
+        view = tasks.swarm(args.goal, for_actor=args.for_, max_active=args.max_active)
+        out(view, render.swarm_text(view))
     elif name == "guide":
         view = tasks.guide(args.goal, for_actor=args.for_)
         out(view, render.guide_text(view))
@@ -1144,10 +1178,14 @@ def _simple(args, engine) -> int:
         out(view, render.explore_text(view))
     elif name == "focus":
         entity(tasks.focus(args.id, args.rank, op=op))
-    elif name == "take":
-        selected = tasks.take(scope=scope, context=args.context, project=args.project, minutes=args.minutes, op=op)
+    elif name in {"take", "join"}:
+        if name == "join":
+            selected = tasks.join(args.goal, max_active=args.max_active, minutes=args.minutes, op=op,
+                                  expected_task=args.if_task, expected_version=args.if_version)
+        else:
+            selected = tasks.take(scope=scope, context=args.context, project=args.project, minutes=args.minutes, op=op)
         if selected is None:
-            out(None, render.EMPTY_TAKE)
+            out(None, render.EMPTY_JOIN if name == "join" else render.EMPTY_TAKE)
         else:
             entity(selected)
     elif name == "claim":
@@ -1624,7 +1662,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             args.db = found or "daymark.sqlite3"
         if (args.command == "show" and args.forecast is not None) or (
-            args.command in {"handoff", "guide"} and (args.url or args.db != ":memory:")
+            args.command in {"handoff", "guide", "swarm", "offer"} and (args.url or args.db != ":memory:")
         ):
             args.read_only = True
         if args.command in {"backup", "restore"}:

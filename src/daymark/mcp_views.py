@@ -282,6 +282,14 @@ def read_view(tasks, args, *, read_only=False):
         data = tasks.digest(args.get("by"))
         return StructuredView(data) if structured else render.digest_text(data, mcp=True)
 
+    if view == "offer":
+        from .exchange import encode
+
+        data = tasks.offer(args["id"], origin=args["source"], expected_version=args["expected_version"])
+        return StructuredView(data) if structured else encode(data)
+    if view == "swarm":
+        data = tasks.swarm(args["id"], for_actor=args.get("by"), max_active=args.get("max_active", 3))
+        return StructuredView(data) if structured else render.swarm_text(data)
     if view == "guide":
         data = tasks.guide(args.get("id"), for_actor=args.get("by"))
         return StructuredView(data) if structured else render.guide_text(data)

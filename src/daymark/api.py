@@ -37,6 +37,26 @@ class Operation(BaseModel):
     attribute_capture_note: bool = False
 
 
+class ReturnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(min_length=1, max_length=128)
+    origin: str = Field(min_length=45, max_length=45)
+    runner: str = Field(min_length=45, max_length=45)
+    expected_version: int = Field(ge=1)
+    # Preserve duplicate keys and byte limits until the exchange decoder sees them.
+    event: str = Field(min_length=1, max_length=65536)
+
+
+class JoinRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation_id: str = Field(min_length=1, max_length=200)
+    goal: str = Field(min_length=1, max_length=128)
+    minutes: int = Field(default=60, ge=1, le=10080)
+    max_active: int = Field(default=3, ge=1, le=64)
+    expected_task: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
 class BatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     operations: list[Operation] = Field(min_length=1, max_length=100)
@@ -415,6 +435,53 @@ def create_router(store: Any) -> APIRouter:
         actor = identity(request)
         tasks = Tasks(store, actor.workspace, actor=actor.principal, timezone="UTC", now=now)
         return _invoke(tasks.guide, goal, for_actor=for_actor)
+
+    @router.get("/work/offer", operation_id="daymark_v1_offer")
+    def offer(
+        request: Request,
+        id: str = Query(..., min_length=1, max_length=128),
+        origin: str = Query(..., min_length=45, max_length=45),
+        expected_version: int = Query(..., ge=1),
+    ) -> Any:
+        from .tasks import Tasks
+
+        actor = identity(request)
+        tasks = Tasks(store, actor.workspace, actor=actor.principal, timezone="UTC")
+        return _invoke(tasks.offer, id, origin=origin, expected_version=expected_version)
+
+    @router.post("/work/receive", operation_id="daymark_v1_receive")
+    def receive(body: ReturnRequest, request: Request) -> Any:
+        from .tasks import Tasks
+
+        actor = identity(request)
+        _audit("write_attempt", actor)
+        tasks = Tasks(store, actor.workspace, actor=actor.principal, timezone="UTC")
+        return _invoke(tasks.receive, body.id, body.event, origin=body.origin, runner=body.runner,
+                       expected_version=body.expected_version)
+
+    @router.get("/swarm", operation_id="daymark_v1_swarm")
+    def swarm(
+        request: Request,
+        goal: str = Query(..., min_length=1, max_length=128),
+        for_actor: str | None = Query(None, min_length=1, max_length=200),
+        now: str | None = Query(None, max_length=40),
+        max_active: int = Query(3, ge=1, le=64),
+    ) -> Any:
+        from .tasks import Tasks
+
+        actor = identity(request)
+        tasks = Tasks(store, actor.workspace, actor=actor.principal, timezone="UTC", now=now)
+        return _invoke(tasks.swarm, goal, for_actor=for_actor, max_active=max_active)
+
+    @router.post("/swarm/join", operation_id="daymark_v1_join")
+    def join(body: JoinRequest, request: Request) -> Any:
+        from .tasks import Tasks
+
+        actor = identity(request)
+        _audit("write_attempt", actor)
+        tasks = Tasks(store, actor.workspace, actor=actor.principal, timezone="UTC")
+        return _invoke(tasks.join, body.goal, minutes=body.minutes, max_active=body.max_active,
+                       expected_task=body.expected_task, expected_version=body.expected_version, op=body.operation_id)
 
     @router.get("/explore", operation_id="daymark_v1_explore")
     def explore(

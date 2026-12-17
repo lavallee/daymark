@@ -24,6 +24,26 @@ def test_outcome_paths_example() -> None:
     assert "before explicitly closing" in output
 
 
+def test_swarm_and_worker_example() -> None:
+    output = subprocess.check_output(
+        [sys.executable, str(REPO_ROOT / "examples/swarm.py")], text=True,
+    )
+    assert "Three selections by priority · 1 distinct condition" in output
+    assert "One participant, three planned checks · 3 distinct conditions" in output
+    assert "Three participants using join · 3 distinct conditions" in output
+    assert "3 reports waiting for review · 0 conditions assessed" in output
+    assert "Independent witness check · 8, 9, 10" in output
+    assert "3 met · goal open" in output
+
+
+def test_public_example_uses_real_line_breaks() -> None:
+    page = (REPO_ROOT / "docs/index.html").read_text(encoding="utf-8")
+    example = page.split('id="paths"', 1)[1].split("</section>", 1)[0]
+    assert r"\n" not in example
+    assert "against" in example and "supports" in example
+    assert "work-exchange.md" in example
+
+
 def test_python_embedded_example() -> None:
     script = REPO_ROOT / "examples" / "python-embedded.py"
     result = subprocess.run(

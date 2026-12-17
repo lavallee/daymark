@@ -24,12 +24,16 @@ def _path_action(task, viewer, deciders):
     question = task["question"]
     if task["status"] not in ("open", "waiting", "proposed"):
         return None
+    if task.get("review_blocked"):
+        return "revisit", owner, "The named review is no longer independent or active. Restore it or cancel to withdraw."
     if task["invalid_path"]:
         return "revisit", None, "Inspect the incomplete path record before acting."
     if question is not None:
         if report and report.get("question_id") == question.get("id"):
             return "review", owner, "Check the result against the test and stop rule. Answer in the inbox."
         return "answer", owner, "An unanswered question holds the next move. Use its current inbox key."
+    if task.get("project_closed"):
+        return "revisit", owner, "The project has closed. Check whether this task still belongs here."
     if task["status"] == "proposed":
         # A proposal has no worker until accepted. A lead is not permission.
         decider = viewer if viewer in deciders else deciders[0] if len(deciders) == 1 else None
@@ -52,6 +56,8 @@ def _path_action(task, viewer, deciders):
         answer = report.get("answer")
         if not answer:
             return "revisit", None, "The report has no matching review. Check its thread."
+        if task.get("review_resumed"):
+            return "work", owner, "This round was resumed after review. Check the terms and record a fresh result."
         if answer.get("choice") == 3:
             return "revisit", owner, "The reviewer advised stopping. Record the disposition before more work."
         if answer.get("choice") == 2:
@@ -121,17 +127,22 @@ def _moves(snapshot, actor, names, deciders):
         outstanding = {c["id"] for c in required if c["state"] != "met"}
         for c in required:
             paths = [tasks[i] for i in c["paths"]]
-            fresh = c.get("finished_since_assessed", [])
+            new_reports = set(c.get("reports_since_assessed", []))
+            finished = set(c.get("finished_since_assessed", []))
+            fresh = finished | {t["id"] for t in paths if t["id"] in new_reports
+                                and t["status"] in ("completed", "cancelled")}
             active = [t for t in paths if t["status"] in ("open", "waiting", "proposed")]
             signals = {
                 ((t["path"] or {}).get("report") or {}).get("signal")
-                for t in paths if t["id"] in fresh or t["status"] in ("open", "waiting", "completed")
+                for t in paths
                 if not ((t["path"] or {}).get("report") or {}).get("withdrawn_by")
             }
             if {"supports", "against"} <= signals and (active or fresh):
                 offer("reconcile", "Reports disagree. Compare the references and choose a test that distinguishes them.", c)
             elif fresh:
-                offer("assess", "Work finished. Check the evidence before changing this condition.", c)
+                reason = ("New reports need assessment. Check supporting and contrary evidence." if new_reports
+                          else "Work finished. Check the evidence before changing this condition.")
+                offer("assess", reason, c)
             if c["waiting_on"] and c["state"] != "met" and not outstanding.issuperset(c["waiting_on"]):
                 offer("unblock", "Resolve the prerequisites outside this goal first.", c)
             for task in active:

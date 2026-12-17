@@ -205,7 +205,7 @@ def in_scope(item, scope) -> bool:
     return scope is None or (item["scope"] or "") == scope
 
 
-def ready(store, workspace, *, now=None, limit=50, owner=None, next_move=None, scope=None, context=None, project=None, brief=False, projection=None):
+def ready(store, workspace, *, now=None, limit=50, owner=None, next_move=None, scope=None, context=None, project=None, brief=False, projection=None, claimant=None):
     """Open tasks that can be acted on now, most pressing first.
 
     A task is ready when it is open and unarchived, its earliest start has
@@ -220,7 +220,7 @@ def ready(store, workspace, *, now=None, limit=50, owner=None, next_move=None, s
     _check_ready_query(limit, next_move, scope, project)
     now = normalize_now(now)
     return _read_ready(store, workspace, now, owner, next_move, scope, context=context, project=project,
-                       limit=limit, brief=brief, projection=projection)
+                       limit=limit, brief=brief, projection=projection, claimant=claimant)
 
 
 def check_task_projection(projection, brief):
@@ -503,7 +503,26 @@ def inbox_ready(candidates, tasks, lookup, now, owner):
     )
 
 
-def _read_ready(store, workspace, now, owner, next_move, scope, *, limit, brief=False, context=None, project=None, projection=None):
+def _worker_candidates(store, workspace, claimant, items):
+    """Keep the ordinary queue intact. A test needs a worker distinct from its reviewer."""
+    from . import paths
+    from .participants import Directory
+
+    directory = Directory(store, workspace)
+    worker = None
+    for item in items:
+        if paths.PATH not in item["metadata"]:
+            yield item
+            continue
+        brief = paths.path_brief(item)
+        worker = worker or directory.names(claimant)
+        if brief and paths.can_work(directory, worker, brief, item["delegate_id"]):
+            report = brief.get("report")
+            if not report or (report.get("answer") or {}).get("choice") == 1 or paths.resumed(item, brief):
+                yield item
+
+
+def _read_ready(store, workspace, now, owner, next_move, scope, *, limit, brief=False, context=None, project=None, projection=None, claimant=None):
     """Rank projected fields and hydrate the selected page inside the same read snapshot."""
     with store._lock:
         if not _usable(store):
@@ -512,10 +531,13 @@ def _read_ready(store, workspace, now, owner, next_move, scope, *, limit, brief=
             return []
         with store._transaction(write=False):
             blocked, containers = _readiness_links(store, workspace)
+            fields = _READY_FIELDS + (("metadata", "delegate_id") if claimant is not None else ())
             items = _task_fields(
-                store, workspace, ("open",), _READY_FIELDS, next_move=next_move, scope=scope, context=context, project=project
+                store, workspace, ("open",), fields, next_move=next_move, scope=scope, context=context, project=project
             )
             eligible = (item for item in items if _is_ready(item, now, owner, blocked, containers))
+            if claimant is not None:
+                eligible = _worker_candidates(store, workspace, claimant, eligible)
             top = heapq.nsmallest(limit, eligible, key=lambda item: urgency(item, now)[0])
             if brief:
                 return _ready_summaries(store, workspace, top, now, project)
@@ -2084,27 +2106,33 @@ def _explore_refs(store, workspace, ids, scope):
 
 
 def _assessments(store, workspace, conditions, finished, for_guide):
-    """Batch event keys in native cursor order, leaving large snapshots on disk."""
+    """Read current rows and ordered event keys in batches. Load snapshots as needed."""
     selected = [c for c in conditions if for_guide or finished[c["id"]]]
     ids = [c["id"] for c in selected if c["version"] > 1 and c["status"] != "cancelled"]
-    history = {}
+    history, live = {}, {}
     for chunk in _id_pages(store, ids):
+        marks = ",".join("?" * len(chunk))
+        args = (workspace, *chunk)
+        # Compare canonical bytes directly, without serializing every condition.
+        live.update(store.db.execute(
+            f"SELECT id,data FROM daymark_entities WHERE workspace=? AND id IN ({marks})", args
+        ))
         rows = store.db.execute(
             "SELECT e.entity_id,e.seq,e.action,e.operation_id,e.actor,o.payload_hash "
             "FROM daymark_events e JOIN daymark_event_cursors c ON c.event_seq=e.seq "
             "LEFT JOIN daymark_operations o ON e.action='update' AND o.workspace=e.workspace "
-            "AND o.operation_id=e.operation_id WHERE e.workspace=? AND e.entity_id IN ({}) "
-            "ORDER BY c.seq DESC".format(",".join("?" * len(chunk))), (workspace, *chunk),
+            f"AND o.operation_id=e.operation_id WHERE e.workspace=? AND e.entity_id IN ({marks}) "
+            "ORDER BY c.seq DESC", args,
         )
         for id, *row in rows:
             history.setdefault(id, []).append(row)
     return {
-        c["id"]: _assessment(store, c, history.get(c["id"], ()), timed=bool(finished[c["id"]]))
+        c["id"]: _assessment(store, c, history.get(c["id"], ()), live.get(c["id"]))
         for c in selected
     }
 
 
-def _assessment(store, item, events, *, timed):
+def _assessment(store, item, events, live):
     """Match the last verdict to its receipt, including same-state 0.14 writes.
 
     Older clients copied prior markers and references. Even an unchanged
@@ -2114,68 +2142,70 @@ def _assessment(store, item, events, *, timed):
     from .tasks import Tasks
 
     empty = {"assessment_version": None, "evidence": []}
+    if not events:
+        return item["created_at"], empty
     uncertain = False
-    latest, note, count = item, None, 0
+    note = None
+    expected = live
     for seq, action, op, actor, digest in events:
-        if action == "note":
-            note = op, actor
-            count += 1
-            continue
         if action == "create":
             break
-        # Notes only append. Walk back over them without reading a copy of
-        # every earlier note. Check exactly which fields the update supplied.
-        version = latest["version"] - count
-        metadata = latest["metadata"]
+        # Sync can advance the live record without writing any local events.
+        # A partial restore can leave the same gap anywhere in the chain,
+        # including between an assessment and its accompanying note.
+        before_json, after_json = store.db.execute(
+            "SELECT before_data,after_data FROM daymark_events WHERE seq=?", (seq,)
+        ).fetchone()
+        if not before_json or not store._same_materialized_state(after_json, expected):
+            break
+        expected = before_json
+        if action == "note":
+            note = op, actor, after_json
+            continue
+        before, after = json.loads(before_json), json.loads(after_json)
+        metadata = after.get("metadata", {})
         marker = metadata.get("daymark.assessment")
+        version = after["version"]
+        at = after["updated_at"]
 
-        def matches(**fields):
-            payload = {"id": item["id"], "condition": latest["condition"], **fields}
-            request = canonical(["update", payload, version - 1])
-            return hashlib.sha256(request.encode()).hexdigest() == digest
+        def matches(*, state=after["condition"], prior=before["version"], receipt=digest, **fields):
+            payload = {"id": item["id"], "condition": state, **fields}
+            request = canonical(["update", payload, prior])
+            return hashlib.sha256(request.encode()).hexdigest() == receipt
 
         supplied = digest and matches(metadata=metadata)
-        marked = (supplied and isinstance(marker, dict) and type(marker.get("version")) is int
-                  and marker["version"] == version and marker.get("state") == latest["condition"])
-        at = None
-        if not marked or timed:
-            before_json, after_json = store.db.execute(
-                "SELECT before_data,after_data FROM daymark_events WHERE seq=?", (seq,)
-            ).fetchone()
-            if not before_json or not after_json:
-                break
-            before, after = json.loads(before_json), json.loads(after_json)
-            at = after["updated_at"]
-            if not supplied and not (digest and matches()):
-                if before["condition"] != after["condition"] or (
-                    action == "undo" and before["metadata"] != after["metadata"]
-                ):
-                    return at, empty
-                if action == "update" and not digest:
-                    # Partial restore. Keep the last provable time, but an
-                    # unverified update might have superseded its evidence.
-                    uncertain = True
-                latest, note, count = before, None, 0
-                continue
-        if uncertain:
+        if not supplied and not (digest and matches()):
+            if before["condition"] != after["condition"] or (
+                action == "undo" and before.get("metadata") != metadata
+            ):
+                return at, empty
+            if action == "update" and not digest:
+                # Keep the last provable time. An unverified update might
+                # have superseded its evidence.
+                uncertain = True
+            note = None
+            continue
+        if uncertain or version != before["version"] + 1 or after["condition"] != item["condition"]:
             return at, empty
         result = {"assessment_version": version, "evidence": []}
         refs = metadata.get("daymark.evidence_refs")
-        index = len(latest["notes"]) - count
-        if marked:
+        index = len(after.get("notes", []))
+        if (supplied and isinstance(marker, dict) and type(marker.get("version")) is int
+                and marker["version"] == version and marker.get("state") == after["condition"]):
             supplied = marker.get("references") is True
             paired = (note and type(marker.get("note")) is int and marker["note"] == index + 1
                       and Tasks._pair_first_id(note[0], "update") == op)
         else:
-            supplied = supplied and metadata == {**before["metadata"], "daymark.evidence_refs": refs}
+            supplied = supplied and metadata == {**before.get("metadata", {}), "daymark.evidence_refs": refs}
             paired = note and Tasks._part_id(op, "evidence") == note[0]
         if supplied and isinstance(refs, list):
             result["evidence_refs"] = [r for r in refs if isinstance(r, str) and r.strip()]
-        if (paired and note[1] == actor and 0 <= index < len(item["notes"])
-                and latest["notes"][index] == item["notes"][index]):
-            excerpt = item["notes"][index]["text"].strip()[:240]
-            if excerpt:
-                result["evidence"] = [excerpt]
+        if paired and note[1] == actor and index < len(item["notes"]):
+            recorded = item["notes"] if note[2] == live else json.loads(note[2]).get("notes", [])
+            if len(recorded) == index + 1 and recorded[index] == item["notes"][index]:
+                excerpt = recorded[index]["text"].strip()[:240]
+                if excerpt:
+                    result["evidence"] = [excerpt]
         return at, result
     return item["created_at"], empty
 
@@ -2209,7 +2239,10 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=
         links = {id for refs in requires.values() for id in refs} | {c["goal_id"] for c in conditions}
         statuses, visible = _explore_refs(store, workspace, links, scope)
         advancing = {c["id"]: [] for c in conditions}
+        from .paths import PATH, report_time
+
         finished = {c["id"]: [] for c in conditions}
+        reported = {c["id"]: [] for c in conditions}
         outside_advancing = {c["id"]: {} for c in conditions}
         for chunk in _id_pages(store, sorted(advancing)):
             rows = store.db.execute(
@@ -2227,6 +2260,8 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=
                     advancing[target].append({key: task[key] for key in ("id", "title", "status")})
                     if task["status"] == "completed" and task["completed_at"]:
                         finished[target].append((normalize_now(task["completed_at"]), task["id"]))
+                    if _for_guide and PATH in task["metadata"] and (at := report_time(task)):
+                        reported[target].append((normalize_now(at), task["id"]))
                 else:
                     counts = outside_advancing[target]
                     counts[task["status"]] = counts.get(task["status"], 0) + 1
@@ -2254,9 +2289,11 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=
                 gaps.append(item["id"])
         if live and item["condition"] == "unknown":
             unassessed.append(item["id"])
-        since = []
+        since, signals = [], []
         if _for_guide or (live and finished[item["id"]]):
             assessed, evidence = assessments[item["id"]]
+            if _for_guide and reported[item["id"]]:
+                signals = [id for at, id in sorted(reported[item["id"]]) if at > normalize_now(assessed)]
             if live and finished[item["id"]]:
                 assessed = normalize_now(assessed)
                 since = [id for at, id in sorted(finished[item["id"]]) if at > assessed]
@@ -2274,6 +2311,7 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=
                 "frontier": on_frontier,
                 "advancing": advancing[item["id"]],
                 **({"finished_since_assessed": since} if since else {}),
+                **({"reports_since_assessed": signals} if signals else {}),
                 **({"version": item["version"], **evidence} if _for_guide else
                    {"evidence": [n["text"] for n in item["notes"][-3:]]}),
             }
@@ -2528,7 +2566,10 @@ def outcomes(store, workspace, goal_id=None, *, owner, now=None):
 
 def _outcome(store, workspace, raw, conditions, parents, owner, now):
     from .coordination import open_question
-    from .paths import PATH, path_brief, pending_review, reviewable
+    from .participants import Directory
+    from .paths import PATH, independent, path_brief, pending_review, resumed, reviewable
+
+    directory = Directory(store, workspace)
 
     goal_id = raw["id"]
     goal = {k: raw[k] for k in ("id", "title", "version", "status", "archived", "measure")}
@@ -2542,7 +2583,7 @@ def _outcome(store, workspace, raw, conditions, parents, owner, now):
         c["paths"] = [t["id"] for t in c.pop("advancing")]
     items = _fetch(store, workspace, (i for c in conditions for i in c["paths"]))
     projects = _fetch(store, workspace, (t["project_id"] for t in items.values()
-                                        if t["project_id"]), fields=("id", "assignee_id"))
+                                        if t["project_id"]), fields=("id", "assignee_id", "managed_by", "status", "archived"))
     targets = _statuses(store, workspace, (i for t in items.values() for i in t["depends_on"]))
     paths = []
     for key in sorted(items):
@@ -2553,21 +2594,26 @@ def _outcome(store, workspace, raw, conditions, parents, owner, now):
         ))
         question = open_question(t)
         stale_review = pending_review(t) and not reviewable(t)
-        if stale_review:
+        brief = path_brief(t)
+        review_blocked = pending_review(t) and not stale_review and not independent(directory, brief)
+        if stale_review or review_blocked:
             question = None
         # Ignore extensions and malformed content on ordinary tasks.
         if question is not None:
             question = {k: v for k in ("to", "by", "id", "text")
                         if isinstance(v := question.get(k), str)}
-        who = whose_move(t, project=projects.get(t["project_id"]), now=now) or {}
-        actor = who.get("actor")
-        brief = path_brief(t)
+        project = projects.get(t["project_id"])
+        who = whose_move(t, project=project, now=now) or {}
+        actor = brief["report"]["by"] if review_blocked else who.get("actor")
         origin = t["source_refs"][0] if brief and t["source_refs"] else None
         paths.append({
             **{k: t[k] for k in ("id", "title", "status", "version", "priority", "next_move",
                                  "delegate_id", "assignee_id", "estimate_minutes", "waiting_on")},
             "owner": actor if isinstance(actor, str) else None, "holder": claim_holder(t, now),
             "ready": not held, "held_by": held, "blockers": blockers, "question": question,
+            "managed_by": (project or {}).get("managed_by"),
+            "project_closed": bool(project and (project["archived"] or project["status"] not in ("open", "waiting"))),
+            "review_blocked": review_blocked, "review_resumed": resumed(t, brief),
             "path": brief, "invalid_path": stale_review or (PATH in t["metadata"] and brief is None),
             "source": "{system}:{kind}:{id}".format(**origin) if origin else None,
         })

@@ -339,6 +339,28 @@ class Client:
         return self._request("GET", "/v1/guide", params=self._params(
             goal=goal, for_actor=for_actor, now=now))
 
+    def offer(self, id: str, *, origin: str, expected_version: int) -> Any:
+        return self._request("GET", "/v1/work/offer", params={
+            "id": id, "origin": origin, "expected_version": expected_version,
+        })
+
+    def receive(self, id: str, event: str, *, origin: str, runner: str, expected_version: int) -> Any:
+        return self._request("POST", "/v1/work/receive", json={
+            "id": id, "event": event, "origin": origin, "runner": runner,
+            "expected_version": expected_version,
+        })
+
+    def swarm(self, goal: str, *, for_actor: str | None = None, now: Any = None, max_active: int = 3) -> Any:
+        return self._request("GET", "/v1/swarm", params=self._params(
+            goal=goal, for_actor=for_actor, now=now, max_active=max_active))
+
+    def join(self, goal: str, *, operation_id: str, minutes: int = 60, max_active: int = 3,
+             expected_task: str | None = None, expected_version: int | None = None) -> Any:
+        return self._request("POST", "/v1/swarm/join", json={
+            "goal": goal, "operation_id": operation_id, "minutes": minutes, "max_active": max_active,
+            "expected_task": expected_task, "expected_version": expected_version,
+        })
+
     def explore(self, goal: str | None = None, *, now: Any = None, scope: str | None = None) -> Any:
         if scope is not None:
             self._require_filter("/v1/explore", "scope")

@@ -15,6 +15,7 @@ from .views import LIST_FIELDS, claim_holder, intake_record, why
 
 _DEFAULTS = Entity(id="x", workspace="x", kind="task").model_dump(mode="json")
 _ALWAYS = ("id", "kind", "title", "status", "version")
+EMPTY_JOIN = "No task claimed. Check swarm for this goal's live work and reviews."
 EMPTY_TAKE = "No unclaimed agent task is ready for this selection."
 _BOOKKEEPING = {"workspace", "created_at", "updated_at"}
 _ROW_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
@@ -235,11 +236,39 @@ def _path_lines(path):
     ]
     if report := path.get("report"):
         out.append(f"{report['signal']} · {report['by']}: {report['evidence']} [{report['ref']}]")
+        if receipt := report.get("receipt"):
+            out.append(f"Runner receipt: {receipt['source']} {receipt['id']}")
+            out.append(f"Original offer: {receipt['offerSource']} {receipt['offerId']}")
         if answer := report.get("answer"):
             out.append(f"Review by {answer['by']}: {answer['text']}")
         if withdrawn := report.get("withdrawn_by"):
             out.append(f"Withdrawn by {withdrawn} without a review")
     return [_single_line(line) for line in out]
+
+
+def swarm_text(view: dict) -> str:
+    """Each section is a preview. Preserve the count when not all rows fit."""
+    goal = view["goal"]
+    out = [
+        f"{goal['id']}  {goal['title']}  ·  {view['actor']}  ·  heuristic",
+        f"{view['active_count']}/{view['max_active']} active  ·  {view['state']}  ·  {view['reason']}",
+    ]
+    pick = view["pick"]
+    for key, count, title in (("reviews", "review_count", "To review"),
+                              ("active", "active_count", "In progress"),
+                              ("available", "available_count", "Eligible")):
+        if not view[count]:
+            continue
+        out.append(f"{title} ({view[count]})")
+        for task in view[key]:
+            parts = [task["condition_id"], task["actor"], task.get("signal"), task.get("disposition")]
+            if task.get("dissent"):
+                parts.append("compare reports")
+            marker = "Next" if pick and task["id"] == pick["id"] else "    "
+            out.append(f"{marker}  {task['id']}  {task['title']}  ·  " + " · ".join(filter(None, parts)))
+        if len(view[key]) < view[count]:
+            out.append(f"  {view[count] - len(view[key])} more in the goal guide")
+    return "\n".join(_single_line(line) for line in out)
 
 
 def guide_text(view: dict) -> str:
@@ -1558,6 +1587,10 @@ def presets_text(presets: dict) -> str:
 
 
 MCP_GUIDE = (
+    "daymark_view swarm id=GOAL [max_active=3] shows eligible work. daymark_act join id=GOAL with the team's limit claims one. "
+    "Guard join with on=TASK expected_version=N. Recheck the lease. "
+    "daymark_view offer id=TASK source=coordinatorURN expected_version=N produces a check. Authorize delivery separately. "
+    "daymark_act receive uses those fields plus by=runnerURN text=returnJSON, no op. Review every result. "
     "daymark_view guide [by=ACTOR] shows a next move per open goal. Add id=GOAL to compare paths. "
     "With daymark_act, condition takes id=GOAL text and optional set of prerequisites. "
     "Link existing work with link id=TASK on=CONDITION expected_version=N. "
@@ -1643,6 +1676,12 @@ Commands (add --json to any for structured output)
     Use --clear in place of --deciders NAME,NAME to allow any writer.
     Repeat the same write to recover a lost result. Read again to see the current list.
   daymark focus ID / unfocus ID     the person's own short list; it leads `ready`
+  daymark swarm GOAL [--for WHO] [--max-active 3]  live claims, reviews and eligible work
+  daymark --as WORKER join GOAL [--max-active 3] [--minutes 60]  claim one contribution under the agreed limit
+    Guard join with --if-task TASK --if-version N. Recheck the lease, even on a retry.
+  daymark --as WORKER offer TASK --origin URN --if-version N  export a check. Authorize delivery separately.
+  daymark --as WORKER receive TASK --origin URN --runner URN --if-version N --file RETURN.json
+    Match the exact assignment. Replay the event without --op. Every result needs independent review.
   daymark guide [GOAL] [--for WHO]  one move per open goal, or compare paths and evidence for one goal
   daymark link TASK CONDITION --if-version N   add a link without replacing any others
   daymark path CONDITION TITLE --test T --stop S --reviewer WHO [--delegate ACTOR] [--source system:kind:id]

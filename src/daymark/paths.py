@@ -4,7 +4,9 @@ These are participants' statements. A signal or a review is neither an
 independent verification of the reference nor an assessment of a condition.
 """
 
-from . import coordination
+import json
+
+from . import coordination, exchange
 from .errors import DomainError
 from .participants import Directory
 
@@ -23,11 +25,17 @@ def text(value, name, limit):
     return value.strip()
 
 
+def identity(value, name):
+    """Actor IDs are exact, including whitespace. Validate without redirecting."""
+    text(value, name, 200)
+    return value
+
+
 def terms(test, stop, reviewer):
     return {
         "test": text(test, "Test", 1000),
         "stop": text(stop, "Stop rule", 1000),
-        "reviewer": text(reviewer, "Reviewer", 200),
+        "reviewer": identity(reviewer, "Reviewer"),
     }
 
 
@@ -56,13 +64,20 @@ def path_brief(item):
             return None
         report = {
             **observation(result.get("signal"), result.get("evidence"), result.get("ref")),
-            "by": text(result.get("by"), "Reporter", 200),
+            "by": identity(result.get("by"), "Reporter"),
             "question_id": text(result.get("question_id"), "Question ID", 128),
         }
+        if "receipt" in result:
+            if report["signal"] != "inconclusive":
+                return None
+            report["receipt"] = exchange.receipt(result["receipt"])
+            # References in exchanged documents are opaque. Keep even exterior spaces.
+            report["ref"] = result["ref"]
+            report["evidence"] = result["evidence"]
         if "withdrawn_by" in result:
             if "answer" in result:
                 return None
-            report["withdrawn_by"] = text(result["withdrawn_by"], "Reporter", 200)
+            report["withdrawn_by"] = identity(result["withdrawn_by"], "Reporter")
         if "answer" in result:
             answer = result["answer"]
             if not isinstance(answer, dict):
@@ -73,7 +88,7 @@ def path_brief(item):
             report["answer"] = {
                 "text": text(answer.get("text"), "Answer", 2000),
                 "choice": choice,
-                "by": text(answer.get("by"), "Respondent", 200),
+                "by": identity(answer.get("by"), "Respondent"),
             }
         return {**brief, "report": report}
     except DomainError:
@@ -117,10 +132,62 @@ def reviewable(item):
     )
 
 
+def independent(directory, brief):
+    reviewer, _, person = directory.names(brief["reviewer"])
+    return not (person and person["archived"]) and directory.names(brief["report"]["by"])[0] != reviewer
+
+
+def can_work(directory, worker, brief, delegate):
+    """Check the current directory, including reassigned aliases and retired actors."""
+    canonical, _, person = worker
+    if person and person["archived"]:
+        return False
+    if delegate and canonical != delegate:
+        return False
+    if brief:
+        reviewer, _, person = directory.names(brief["reviewer"])
+        if (person and person["archived"]) or canonical == reviewer:
+            return False
+    return True
+
+
+def resumed(item, brief):
+    report = (brief or {}).get("report")
+    return bool(report and report.get("answer") and
+                item["metadata"][PATH].get("resumed_review") == report["question_id"])
+
+
+def review_holds(item, brief):
+    report = brief.get("report")
+    if not report:
+        return False
+    answer = report.get("answer")
+    return bool(report.get("withdrawn_by") or not answer or (answer["choice"] != 1 and not resumed(item, brief)))
+
+
+def report_time(item):
+    """Find the immutable note written alongside the observation, never a later edit."""
+    brief = path_brief(item)
+    report = (brief or {}).get("report")
+    if not report or report.get("withdrawn_by"):
+        return None
+    expected = coordination.question_note(review_fields(brief, report))
+    number = item["metadata"][PATH].get("report_note")
+    if type(number) is int and 1 <= number <= len(item["notes"]):
+        note = item["notes"][number - 1]
+        if note["text"] == expected:
+            return note["at"]
+    for note in reversed(item["notes"]):
+        if note["text"] == expected:
+            return note["at"]
+    # An import can lack notes. Never silently discard an undated challenge.
+    return item["updated_at"]
+
+
 def require_reviewer(directory, brief, actor):
-    reviewer, names, person = directory.names(brief["reviewer"])
+    reviewer, names, _ = directory.names(brief["reviewer"])
     if (not actor or actor not in names or directory.names(actor)[0] != reviewer
-            or (person and person["archived"]) or directory.names(brief["report"]["by"])[0] == reviewer):
+            or not independent(directory, brief)):
         raise DomainError("forbidden", "Only the named reviewer can answer this report")
 
 
@@ -155,11 +222,11 @@ def guard_condition(store, item, guard, *, proposal):
         if not brief:
             raise DomainError("invalid", "A path needs a test, a stop rule and a reviewer")
         directory = Directory(store, workspace)
-        reviewer, _, person = directory.names(text(guard["reviewer"], "Reviewer", 200))
+        reviewer, _, person = directory.names(identity(guard["reviewer"], "Reviewer"))
         if reviewer != brief["reviewer"] or (person and person["archived"]):
             raise DomainError("conflict", "The reviewer changed. Check the directory.")
         if guard["delegate"] is not None:
-            delegate = directory.person(text(guard["delegate"], "Delegate", 200))
+            delegate = directory.person(identity(guard["delegate"], "Delegate"))
             target = store.get(workspace, delegate)
             if (delegate != item["delegate_id"] or delegate == reviewer or target["archived"]
                     or target["kind"] not in ("actor", "person")):
@@ -172,6 +239,18 @@ def guard_review(store, before, after, action, key, actor):
     Notes and ordering can change. Only the reviewer can disposition the
     submitted result. A reporter can explicitly cancel and withdraw it.
     """
+    if before and before["kind"] == "task" and path_brief(before):
+        if action == "cancel" and before["status"] == "proposed":
+            raise DomainError("conflict", "Use dismiss to decline a proposed path")
+        if before["status"] == "cancelled" and after["status"] != "cancelled" and action != "undo":
+            # Follow the last transition, ignoring intervening notes and edits.
+            for event, prior in store._entity_history(
+                before["workspace"], before["id"], "e.action,e.before_data", -1
+            ):
+                if prior and json.loads(prior)["status"] != "cancelled":
+                    if event == "dismiss" or json.loads(prior)["status"] == "proposed":
+                        raise DomainError("conflict", "Undo the dismissal or propose a new path")
+                    break
     if not pending_review(before):
         if key is not None:
             raise DomainError("conflict", "No pending review for this key")

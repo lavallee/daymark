@@ -23,9 +23,19 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
   path can receive notes. Only the reporter can withdraw it with `cancel`.
   Its observation remains visible. `answer --if-version N` can also check
   for late notes. `link` and `path` accept `--if-condition-version N`.
-- Python, CLI and MCP expose these reads and actions. `GET /v1/guide` serves
-  the authenticated view. Clients send writes through existing versioned
-  operations. See [the walkthrough](docs/outcome-paths.md).
+- `swarm` shows active claims, reviews and eligible work. `join` reserves
+  one contribution in a transaction, preferring less covered conditions.
+  The default is three active claims per goal with a one-hour lease.
+  The limit applies to cooperating callers. Direct claims count and may
+  exceed it. Recheck holds, delegate and reviewer eligibility before work.
+- `offer` renders a bounded check for a live assignment. `receive` records
+  the returned receipt for independent review. The [open exchange](docs/work-exchange.md)
+  includes a JSON Schema, example worker and Open Factory Spec 0.2.0 tree.
+  Daymark never starts a worker or changes a goal on receipt.
+- Python, CLI, MCP and authenticated HTTP expose these operations. The
+  service adds `GET /v1/guide`, `GET /v1/swarm`, `POST /v1/swarm/join`,
+  `GET /v1/work/offer` and `POST /v1/work/receive`.
+  See [the walkthrough](docs/outcome-paths.md).
 
 ### Before upgrading
 

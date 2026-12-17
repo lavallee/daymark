@@ -446,6 +446,24 @@ move per open goal. Add `"id":"tiles"` to compare all paths to a goal.
 `by` selects a participant's perspective. It grants no authority. Guide
 reads cover the workspace. Use `explore` with `scope` for a narrower request.
 
+Use `daymark_view` with `{"view":"swarm","id":"tiles","max_active":3,"json":true}`
+to compare live work and pending reviews. `by` changes perspective only.
+Use `daymark_act` with `{"action":"join","id":"tiles","max_active":3,
+"on":"edge","expected_version":2,"op":"join-1"}` to take only the
+displayed suggestion. Omit both guards to accept any eligible selection.
+An empty result replays for that operation. Recheck the claim before
+starting work. The default one-hour lease and cooperative limit of three
+are adjustable with `minutes` and `max_active`.
+
+For a [portable check](work-exchange.md) use `daymark_view` with
+`view=offer`, `id=TASK`, `source=COORDINATOR_URN`, `expected_version=N`
+and `json=true`. Keep the mapping private. Authorize delivery separately.
+Use `daymark_act` with `action=receive`, the same `id`, `source` and
+`expected_version`, plus `by=RUNNER_URN` and `text` containing the exact
+return document as a JSON string. Use the configured source identifiers.
+Omit `op`. The event is the retry key. The holder must still own this
+live claim on first receipt. A successful check still requires review.
+
 These are `daymark_act` argument examples. Replace IDs, versions, keys and
 tokens with the values you actually read. Use a new `op` for a new decision.
 

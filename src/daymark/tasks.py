@@ -27,9 +27,8 @@ from dateutil.relativedelta import relativedelta
 from dateutil.tz import datetime_ambiguous, datetime_exists, resolve_imaginary
 from pydantic import ValidationError
 
-from . import coordination, paths, plans, views
+from . import coordination, exchange, paths, plans, views
 from .client import Client
-from .participants import Directory
 from .cursors import cursor_number
 from .models import (
     MAX_EXACT,
@@ -44,6 +43,7 @@ from .models import (
     require_visible_proposal,
     start_has_arrived,
 )
+from .participants import Directory
 
 OBVIATE = OBVIATE_METADATA  # Metadata key on a proposal to close a task as no longer needed.
 _ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"  # No 0/o, 1/l/i.
@@ -383,6 +383,17 @@ class Tasks:
             return None
         return lookup(*self._ws, self._op_id(op), action=action, entity_id=id, **self._who)
 
+    def _read_for_write(self, id, op, action):
+        """Use the original input if a duplicate committed while we read the record."""
+        retry = self._retry_context(op, action, id)
+        if retry:
+            return retry["before"], retry
+        current = self.engine.get(*self._ws, id)
+        # GET may already include the other caller's change. Check before
+        # testing a version or building fields from that newer record.
+        retry = self._retry_context(op, action, id)
+        return (retry["before"] if retry else current), retry
+
     @staticmethod
     def _retry_dates(fields, result, date_keys):
         # Keep the first absolute value when the caller retries the same relative
@@ -423,8 +434,7 @@ class Tasks:
         self._check_expected_version(expected_version)
         key = self._op_id(op)
         for attempt in range(4):
-            retry = self._retry_context(op, action, id)
-            current = retry["before"] if retry else self.engine.get(*self._ws, id)
+            current, retry = self._read_for_write(id, op, action)
             if not retry and not self._ws and action in ("skip", "complete") and current["status"] != "proposed":
                 require_active_round(current, action)  # Older services lack this guard.
             if build and expected_version is not None and expected_version != current["version"]:
@@ -546,9 +556,9 @@ class Tasks:
             elif key == "contexts":
                 out["context_ids"] = list(value)
             elif key == "minutes":
-                out["estimate_minutes"] = value
+                out["estimate_minutes"] = None if value == "" else value
             elif key == "actual_minutes":
-                out["actual_duration_minutes"] = value
+                out["actual_duration_minutes"] = None if value == "" else value
             elif key == "capacity":
                 out["capacity_minutes"] = value
             elif key == "planned_tasks":
@@ -1083,9 +1093,158 @@ class Tasks:
         )
         return result["task"]
 
-    def release(self, id, *, note=None, op=None, expected_version=None):
+    @staticmethod
+    def _swarm_options(goal, max_active):
+        paths.text(goal, "Goal ID", 128)
+        if type(max_active) is not int or not 1 <= max_active <= 64:
+            raise DomainError("invalid", "Choose a maximum of 1 to 64 active claims")
+
+    def swarm(self, goal, *, for_actor=None, max_active=3):
+        """A bounded work and review queue for one participant in a shared goal."""
+        from .strategies.swarm import swarm
+
+        self._swarm_options(goal, max_active)
+        if not self._ws:
+            return self.engine.swarm(goal, for_actor=for_actor, max_active=max_active, now=self._now)
+        with self.engine.read_snapshot():
+            view = self.guide(goal, for_actor=for_actor)
+            directory = Directory(self.engine, self.workspace)
+            worker = directory.names(view["actor"])
+            eligible = {
+                t["id"] for t in view["paths"]
+                if t["ready"] and t["next_move"] == "agent" and not t["managed_by"] and not t["project_closed"]
+                and paths.can_work(directory, worker, t["path"], t["delegate_id"])
+            }
+            # Exact IDs take precedence over an alias. Resolve actual holders and
+            # recipients in the snapshot before counting the viewer's work.
+            names = {view["actor"], worker[0]}
+            for task in view["paths"]:
+                for label in (task["holder"], (task["question"] or {}).get("to")):
+                    if label and label not in names and directory.names(label)[0] == worker[0]:
+                        names.add(label)
+            return swarm(view, max_active=max_active, names=names, eligible_ids=eligible)
+
+    def join(self, goal, *, minutes=60, max_active=3, op=None, expected_task=None, expected_version=None):
+        """Claim one eligible contribution under the team's agreed concurrency limit.
+
+        Both a selection and an empty result replay by request ID. Use a new ID
+        for the next attempt and check the live lease before starting any work.
+        """
+        self._swarm_options(goal, max_active)
+        if not self._take_identity:
+            raise DomainError("invalid", "Choose a distinct worker with --as NAME or DAYMARK_ACTOR")
+        if type(minutes) is not int or not 1 <= minutes <= 10080:
+            raise DomainError("invalid", "Claim minutes must be between 1 and 10080")
+        self._check_expected_version(expected_version)
+        if (expected_task is None) != (expected_version is None):
+            raise DomainError("invalid", "Guard a join with both the task ID and its displayed version")
+        guard = {}
+        if expected_task is not None:
+            paths.text(expected_task, "Task ID", 128)
+            guard = {"expected_task": expected_task, "expected_version": expected_version}
+        operation = self._op_id(op)
+        if not self._ws:
+            return self.engine.join(goal, operation_id=operation, minutes=minutes, max_active=max_active, **guard)
+        paths.identity(self.actor, "Worker")
+
+        def select(now):
+            # Always use the Store's clock, even for a client previewing a future day.
+            live = Tasks(self.engine, self.workspace, actor=self.actor, timezone="UTC", now=now)
+            candidate = live.swarm(goal, max_active=max_active)["pick"]
+            if guard and (not candidate or candidate["id"] != expected_task or candidate["version"] != expected_version):
+                raise DomainError("conflict", "The suggested task changed. Read the goal again.")
+            return candidate
+
+        intent = {"owner": self.actor, "goal": goal, "max_active": max_active, "lease_seconds": minutes * 60}
+        return self.engine._reserve(self.workspace, operation, {**intent, **guard}, select)["task"]
+
+    def _work_request(self, id, origin, expected_version):
+        paths.text(id, "Task ID", 128)
+        exchange.source(origin)
+        self._check_expected_version(expected_version)
+        if expected_version is None:
+            raise DomainError("invalid", "Use the displayed version of the claim")
+        if not self._take_identity:
+            raise DomainError("invalid", "Choose a distinct worker with --as NAME or DAYMARK_ACTOR")
+        if self._ws:
+            paths.identity(self.actor, "Worker")
+
+    def _assignment(self, item, version, *, replay=False):
+        if version != item["version"]:
+            raise DomainError("conflict", "The assignment changed. Check the original reservation.")
+        brief = paths.path_brief(item)
+        if (item["kind"] != "task" or item["status"] != "open" or item["archived"]
+                or not brief or not item["advances"] or item["next_move"] != "agent"
+                or coordination.open_question(item) or paths.review_holds(item, brief)):
+            raise DomainError("conflict", "Use an accepted path ready for another test")
+        if self.actor != item["claimed_by"]:
+            raise DomainError("forbidden", "Only the worker holding this reservation can exchange work")
+        if not replay:
+            if normalize_now(item["claim_until"]) <= normalize_now():
+                raise DomainError("conflict", "This reservation expired")
+            directory = Directory(self.engine, self.workspace)
+            if not paths.can_work(directory, directory.names(self.actor), brief, item["delegate_id"]):
+                raise DomainError("forbidden", "Check the assigned worker and independent reviewer")
+            if item["project_id"]:
+                project = self.get(item["project_id"])
+                if project["managed_by"] or project["archived"] or project["status"] not in ("open", "waiting"):
+                    raise DomainError("conflict", "Check the project before exchanging work")
+        return brief
+
+    def offer(self, id, *, origin, expected_version):
+        """Render a current reservation as one portable check. Delivery is separate."""
+        self._work_request(id, origin, expected_version)
+        if not self._ws:
+            return self.engine.offer(id, origin=origin, expected_version=expected_version)
+        with self.engine.read_snapshot():
+            now = normalize_now()
+            context = views.context(self.engine, self.workspace, id, now=now, owner=self.actor)
+            item = context["entity"]
+            brief = self._assignment(item, expected_version)
+            # A goal can be paused after the worker claimed the task. Existing
+            # results can still be reviewed, but do not offer another check.
+            linked = set(item["advances"])
+            view = views.explore(self.engine, self.workspace, now=now)
+            eligible = any(
+                c["id"] in linked and c["frontier"] and self.get(c["goal_id"])["status"] == "open"
+                for c in view["conditions"]
+            )
+            if not context["readiness"]["ready"] or not eligible:
+                raise DomainError("conflict", "Check readiness and the unmet condition before offering work")
+            return exchange.offered(item, brief, origin)
+
+    def receive(self, id, event, *, origin, runner, expected_version):
+        """Return one live reservation for independent review. The event is its retry key."""
+        self._work_request(id, origin, expected_version)
+        document, receipt, base = exchange.returned(event, origin=origin, runner=runner)
+        if not self._ws:
+            return self.engine.receive(id, exchange.encode(document), origin=origin, runner=runner,
+                                       expected_version=expected_version)
+        data = document["data"]
+        result = {
+            "signal": "inconclusive", "receipt": receipt, "ref": data["reference"],
+            "evidence": f"Runner job {data['jobId']} ({data['status']}). {data['summary']}",
+        }
+        request = {"id": id, "event": document, "by": self.actor, "expected_version": expected_version}
+
+        def build(current, retry):
+            # A result can challenge a condition assessed while the worker was busy.
+            # Verify the original assignment, without requiring a new open frontier.
+            brief = self._assignment(current, expected_version, replay=bool(retry))
+            if exchange.offered(current, brief, origin)["id"] != receipt["offerId"]:
+                raise DomainError("conflict", "This return belongs to another reservation")
+            return self._question_steps(
+                current, base, self.actor, paths.review_fields(brief, result), report=result,
+            )
+
+        return self._sequence(id, base, request, build, replay=True)
+
+    def release(self, id, *, note=None, op=None, expected_version=None, require_live=False):
         """Give back a claim, optionally recording a handoff note in the same transaction."""
-        return self._with_note(id, "release", {"owner": self.actor}, note, op, expected_version)
+        if type(require_live) is not bool:
+            raise DomainError("invalid", "require_live must be a boolean")
+        fields = {"owner": self.actor, **({"require_live": True} if require_live else {})}
+        return self._with_note(id, "release", fields, note, op, expected_version)
 
     # -- shared work: ask and answer, follow up, watch
 
@@ -1110,8 +1269,8 @@ class Tasks:
         for attempt in range(4):
             # Every sequence opens with a note. Its receipt holds the record as
             # the first attempt read it, so a retry rebuilds the same steps.
-            retry = self._retry_context(self._part_id(request_id, "0:note"), "note", id) if replay else None
-            current = retry["before"] if retry else self.engine.get(*self._ws, id)
+            key = self._part_id(request_id, "0:note") if replay else None
+            current, retry = self._read_for_write(id, key, "note")
             steps = build(current, retry)
             operations = [
                 {
@@ -1152,7 +1311,9 @@ class Tasks:
         if source_version is not None and source is None:
             raise DomainError("invalid", "Name the source of this version")
         if delegate is not None:
-            delegate = paths.text(delegate, "Delegate", 200)
+            delegate = paths.identity(delegate, "Delegate")
+        if source is not None and not all(s.strip() for s in SourceRef.parse_ref(source).model_dump().values()):
+            raise DomainError("invalid", "Source needs a nonblank system, kind and ID")
         # The guard is included in the request digest. The original spellings
         # are separate from the resolved directory IDs stored on the task.
         guard = {
@@ -1205,7 +1366,7 @@ class Tasks:
             raise DomainError("invalid", "Use the displayed path version")
         result = paths.observation(signal, evidence, ref)
         base, me = self._op_id(op), self._me()
-        if not me or paths.text(me, "Reporter", 200) != me:
+        if not me or not paths.identity(me, "Reporter"):
             raise DomainError("forbidden", "A path report needs a known principal")
         # Two actors can both start before either first receipt is visible.
         request = {"id": id, "report": result, "by": me, "expected_version": expected_version}
@@ -1255,12 +1416,14 @@ class Tasks:
         metadata = {**current["metadata"], coordination.QUESTION: record}
         if report is not None:
             metadata[paths.PATH] = {
-                **metadata[paths.PATH],
+                **{k: v for k, v in metadata[paths.PATH].items() if k != "resumed_review"},
                 "report": {**report, "by": me, "question_id": record["id"]},
+                "report_note": len(current["notes"]) + 1,
             }
         steps = [("note", {"text": coordination.question_note(record), "author": self.actor})]
         if release:
-            steps.append(("release", {"owner": self.actor}))
+            live = {"require_live": True} if report and "receipt" in report else {}
+            steps.append(("release", {"owner": self.actor, **live}))
         steps.append(("update", {"next_move": "answer", "metadata": metadata}))
         return steps
 
@@ -1351,10 +1514,15 @@ class Tasks:
 
         The actor who asked may only relay an answer it was given elsewhere,
         naming who gave it (``heard_from``). The record then says it was relayed.
-        When ``make_standing=True``, also records a visible, revocable standing grant.
+        With ``make_standing=True`` the local Store commits one revocable grant
+        with the answer. Replaying returns that receipt, even after revocation.
         Path reports require a keyed reply from the reviewer and never grant
         authority. Only an explicit Continue choice returns the path to work.
         """
+        if type(make_standing) is not bool:
+            raise DomainError("invalid", "make_standing must be a boolean")
+        if make_standing and (not self._ws or not hasattr(self.engine, "answer_with_grant")):
+            raise DomainError("invalid", "Standing grants require a local Daymark store")
         if heard_from is not None and (not isinstance(heard_from, str) or not 1 <= len(heard_from.strip()) <= 200):
             raise DomainError("invalid", "Name who gave the answer, in 1 to 200 characters")
         self._check_expected_version(expected_version)
@@ -1366,7 +1534,10 @@ class Tasks:
                 raise DomainError("invalid", "Use the question key from the inbox")
             request["question_key"] = question_key
         base, me = self._op_id(op), self._me()
-        captured_question = {}
+        grant_fields = {}
+        if make_standing:
+            # Leave ordinary and legacy answer receipt digests unchanged.
+            request["standing_grant"] = {"actor": me, "scope": grant_scope, "rationale": grant_rationale}
 
         def build(current, retry):
             if expected_version is not None and expected_version != current["version"]:
@@ -1374,7 +1545,6 @@ class Tasks:
             question = coordination.open_question(current)
             if not question:
                 raise DomainError("conflict", "This task has no unanswered question")
-            captured_question.update(question)
             if question_key is not None and question_key != coordination.inbox_question_key(self.workspace, id, question):
                 raise DomainError("conflict", "The open question changed. Read the current question before answering.")
             review = question.get("path_report") is True
@@ -1400,6 +1570,24 @@ class Tasks:
                 )
             said, picked = coordination.resolve_answer(question, text, choice)
             source = heard_from.strip() if heard_from else me or self.actor
+            if make_standing:
+                scope = question.get("grant_scope") if grant_scope is None else grant_scope
+                grantee = question.get("by")
+                if not isinstance(scope, str) or not scope.strip() or len(scope) > 200:
+                    raise DomainError("invalid", "Making a standing grant requires a grant_scope of 1 to 200 characters")
+                if not isinstance(grantee, str) or grantee.strip() in ("", "*"):
+                    raise DomainError("invalid", "A standing grant needs a named asker")
+                if grant_rationale is not None and (
+                    not isinstance(grant_rationale, str) or len(grant_rationale) > 1000
+                ):
+                    raise DomainError("invalid", "Grant rationale must be at most 1,000 characters")
+                if retry and self.engine.receipt(*self._ws, base) is None:
+                    raise DomainError("conflict", "An incomplete answer receipt cannot issue a grant")
+                grant_fields.update(
+                    scope=scope, grantee=grantee, response_kind=question.get("response_kind"),
+                    granted_by=source, rationale=grant_rationale or f"Standing grant from answer on {id}",
+                    now=self.now(), actor=me,
+                )
             given = {"text": said, "choice": picked, "by": source}
             if heard_from:
                 given["relayed_by"] = me or self.actor
@@ -1422,23 +1610,13 @@ class Tasks:
                 ("update", changes),
             ]
 
-        result = self._sequence(id, base, request, build, replay=op is not None)
-        if make_standing and hasattr(self.engine, "create_grant"):
-            scope = grant_scope or captured_question.get("grant_scope")
-            if not scope:
-                raise DomainError("invalid", "Making a standing grant requires a grant_scope")
-            grant = self.engine.create_grant(
-                *self._ws,
-                scope=scope,
-                grantee=captured_question.get("by") or "*",
-                response_kind=captured_question.get("response_kind"),
-                granted_by=heard_from.strip() if heard_from else me or self.actor,
-                rationale=grant_rationale or f"Standing grant from answer on {id}",
-                now=self.now(),
-                actor=me or self.actor,
-            )
-            return {**result, "standing_grant": grant}
-        return result
+        def submit():
+            result = self._sequence(id, base, request, build, replay=op is not None)
+            return result, grant_fields
+
+        if make_standing:
+            return self.engine.answer_with_grant(*self._ws, base, request, submit)
+        return submit()[0]
 
     def grant_add(self, scope, *, grantee="*", kind=None, rationale=None, expires_at=None, id=None):
         """Create a visible, scoped, revocable standing grant (both people and agents may create)."""
@@ -1680,11 +1858,14 @@ class Tasks:
         canonical, names, actor_entity = self._actor_names(name)
         now = self.now()
         to_answer, answered, followups = [], [], []
+        directory = Directory(self.engine, *self._ws)
         for item in self._addressed(names if len(names) > 1 else name):
             meta = item.get("metadata") or {}
             question, follow = meta.get(coordination.QUESTION) or {}, meta.get(coordination.FOLLOWUP) or {}
             if (coordination.open_question(item) and question.get("to") in names
-                    and (question.get("path_report") is not True or paths.reviewable(item))):
+                    and (question.get("path_report") is not True or (
+                        paths.reviewable(item) and paths.independent(directory, paths.path_brief(item))
+                    ))):
                 to_answer.append(item)
             elif any(coordination.answered_waiting(item, alias) for alias in names):
                 answered.append(item)
@@ -1943,6 +2124,12 @@ class Tasks:
         def build(current, retry):
             self._check_wait_state(current, retry)
             out = {"status": "open", "waiting_on": None}
+            report = (paths.path_brief(current) or {}).get("report")
+            if report and "answer" in report and report["answer"]["choice"] != 1:
+                meta = current["metadata"]
+                out["metadata"] = {
+                    **meta, paths.PATH: {**meta[paths.PATH], "resumed_review": report["question_id"]}
+                }
             if current.get("waiting_detail") is not None:
                 out["waiting_detail"] = None
             if retry:
@@ -2347,6 +2534,8 @@ class Tasks:
                 retry["result"]["metadata"].get("daymark.assessment")
                 == current["metadata"].get("daymark.assessment")
             )
+            if not legacy and evidence is not None and not isinstance(evidence, str):
+                raise DomainError("invalid", "Evidence must be text")
             refs = None
             if evidence_refs is not None:
                 if legacy:
@@ -2616,14 +2805,15 @@ class Tasks:
         """
         self._check_expected_version(expected_version)
         for attempt in range(4):
-            retry = self._retry_context(first[0], first[1], id) if retryable else None
+            current, retry = self._read_for_write(id, first[0] if retryable else None, first[1])
             next_retry = self._retry_context(second[0], second[1], id) if retryable else None
             if next_retry and not retry:
                 # A simultaneous atomic batch may have committed between our reads.
                 retry = self._retry_context(first[0], first[1], id)
+                if retry:
+                    current = retry["before"]
             if bool(retry) != bool(next_retry):
                 raise DomainError("conflict", "Operation ID belongs to a different request")
-            current = retry["before"] if retry else self.engine.get(*self._ws, id)
             version = current["version"] if expected_version is None else expected_version
             if not retry and not self._ws and second[1] == "complete" and current["status"] != "proposed":
                 require_active_round(current, "complete")

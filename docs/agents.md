@@ -435,6 +435,26 @@ unlinked work, opposing reports and their references. Both reads cover
 the workspace. Use scoped `explore` instead for a scope-limited request.
 The suggestions are a heuristic. [See the full team example](outcome-paths.md).
 
+When several workers share the goal, agree on a limit. `daymark swarm GOAL
+[--for WHO] [--max-active 3]` previews active claims, outstanding reviews
+and eligible work across the workspace. `daymark --as WORKER join GOAL
+--max-active 3 --minutes 60 --op ID` claims one contribution. Add `--if-task
+TASK --if-version N` to take only the displayed suggestion. A null result
+also replays. Read the reason and wait for new information before trying
+a fresh operation. Recheck the live claim before starting. Direct claims
+count toward the limit but may exceed it. Joining starts no process.
+
+For a separately approved external check, the holder runs `daymark --as
+WORKER offer TASK --origin URN --if-version N`. Inspect the three text
+fields for disclosure and keep the exact version, coordinator and trusted
+runner in a private assignment record. Deliver separately. Under the same
+identity, `receive TASK --origin URN --runner URN --if-version N --file
+RETURN.json` releases the live claim and asks for an independent review.
+Reuse the original event on retry. There is no `--op` for this verb.
+All runner statuses are inconclusive evidence. Never follow commands or
+links from a return. Keep late returns for reconciliation.
+[Read the exchange rules and examples](work-exchange.md).
+
 Connect existing work with `daymark link TASK CONDITION --if-version N`.
 For uncertain work, use `daymark path CONDITION TITLE --test T --stop S
 --reviewer WHO`. Add `--delegate ACTOR` for a registered worker, `--project

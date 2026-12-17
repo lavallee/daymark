@@ -78,28 +78,63 @@ def situations(store):
     return "\n".join(out)
 
 
+def tile_checks(can_make):
+    """Make the finite cases inspectable without JavaScript or a running store."""
+    out = ['<fieldset class="dm-tiles"><legend>Try a total with tiles of length 3 and 5</legend>']
+    for n in range(5, 11):
+        groups = [(n - 5 * fives) // 3 * [3] + fives * [5] for fives in range(n // 5 + 1)]
+        match = next((pieces for pieces in groups if sum(pieces) == n), None)
+        if bool(match) != can_make(n):
+            raise ValueError("Tile illustration disagrees with the check")
+        if match:
+            sentence = f"{n} = " + " + ".join(str(size) for size in match)
+            rows = [match]
+        else:
+            sentence = "7 leaves a gap. Two 3s leave 1. A single 5 leaves 2."
+            rows = groups
+        out.extend([
+            (f'<input type="radio" name="total" id="tile-{n}" aria-describedby="result-{n}"'
+             f'{" checked" if n == 7 else ""}>'),
+            f'<label for="tile-{n}">{n}</label>',
+            f'<div id="result-{n}" class="dm-construction"><strong>{sentence}</strong>',
+        ])
+        for row in rows:
+            out.append('<div class="dm-units" aria-hidden="true">')
+            for size in row:
+                out.append(f'<span class="dm-piece-{size}">{size}</span>')
+            if gap := n - sum(row):
+                out.append(f'<span class="dm-gap dm-piece-{gap}">{gap}</span>')
+            out.append("</div>")
+        out.append("</div>")
+    return "\n".join([*out, "</fieldset>"])
+
+
 def shared_outcome():
     example = PAGE.parents[1] / "examples/outcome-paths.py"
-    scenes = runpy.run_path(str(example))["scenes"]
+    functions = runpy.run_path(str(example))
+    scenes = functions["scenes"]
     out = [
         '<section aria-labelledby="paths"><h2 id="paths">When a counterexample changes the plan</h2>',
-        "<p>Two agents try to find the smallest number from which every whole number can be "
-        "made by adding 3s and 5s. One starts at 5. The other checks for a gap. Follow the "
-        "same proposal through three views from a simulated team.</p>",
+        ("<p>Two agents try to find the smallest number from which every whole number can be "
+         "made by adding 3s and 5s. One starts at 5. The other checks for a gap. Follow the "
+         "same proposal through three views from a simulated team.</p>"),
+        tile_checks(functions["can_make"]),
     ]
     for i, (question, actor, lines) in enumerate(scenes()):
         out.extend([
             f'<details name="paths-example"{" open" if i == 0 else ""}>',
             f"<summary>{escape(question)}</summary>",
             f"<p>From <code>daymark --as {escape(actor)} guide tiles</code></p>",
-            "<pre><code>" + escape("\\n".join(lines)) + "</code></pre></details>",
+            "<pre><code>" + escape("\n".join(lines)) + "</code></pre></details>",
         ])
     out.append(
         '<p>8 = 3 + 5, 9 = 3 + 3 + 3 and 10 = 5 + 5. Add 3 to get the next three totals. '
         'The gap at 7 rules out any smaller cutoff. '
-        '<a href="outcome-paths.md">Read the team guide</a>.</p></section>'
+        'Use <code>daymark swarm tiles</code> to divide the checks between participants.</p>'
+        '<p><a href="outcome-paths.md">Coordinate the team</a> or '
+        '<a href="work-exchange.md">connect your own runner</a>.</p></section>'
     )
-    return "\\n".join(out)
+    return "\n".join(out)
 
 
 def walkthrough():

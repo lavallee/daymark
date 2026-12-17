@@ -132,3 +132,61 @@ def test_partial_restore_cannot_revive_an_earlier_verdict_as_current_evidence(te
         assert row["assessment_version"] is None
         assert not row["evidence"] and not row.get("evidence_refs")
         assert restored.explore("g")["to_reassess"] == ["c"]
+
+
+@pytest.mark.parametrize("verdict", ["met", "unmet"])
+def test_incremental_sync_cannot_reuse_the_previous_local_assessment(team, verdict):
+    team.assess("c", "unmet", evidence="Original negative", evidence_refs=["old"])
+    team.edit("c", title="New edition available")
+    source = team.engine
+    with closing(Store(":memory:")) as target:
+        target.import_snapshot("default", source.export("default"), operation_id="restore", expected_version=0)
+        cursor = source.head("default")
+        team.assess("c", verdict, evidence="New edition checked", evidence_refs=["new"])
+        synced = target.sync_push("default", source.sync_pull("default", since=cursor))
+        assert synced["applied"] == ["c"]
+        restored = Tasks(target, actor="reader")
+        for step in ("sync", "note", "edit"):
+            if step == "note":
+                restored.note("c", "Schedule discussion")
+            if step == "edit":
+                restored.edit("c", title="Compare the two editions")
+            row, = restored.guide("g")["conditions"]
+            assert row["state"] == verdict
+            assert row["assessment_version"] is None
+            assert not row["evidence"] and not row.get("evidence_refs")
+        restored.assess("c", verdict, evidence="Local review", evidence_refs=["review"])
+        row, = restored.guide("g")["conditions"]
+        assert row["evidence"] == ["Local review"] and row["evidence_refs"] == ["review"]
+
+
+@pytest.mark.parametrize("missing", ["tail", "metadata", "notes", "intermediate"])
+def test_partial_snapshot_requires_a_continuous_history_from_the_live_record(team, missing):
+    team.assess("c", "unmet", evidence="Original verdict", evidence_refs=["old"])
+    team.edit("c", title="Compare the two editions")
+    if missing == "tail":
+        team.assess("c", "met", evidence="Revised verdict", evidence_refs=["new"])
+    snapshot = team.engine.export("default")
+    current = next(e for e in snapshot["entities"] if e["id"] == "c")
+    if missing == "tail":
+        snapshot["events"] = snapshot["events"][:-2]
+    elif missing in {"metadata", "notes"}:
+        current[missing].clear()
+    else:
+        snapshot["events"][-2]["after_data"]["metadata"].clear()
+    with closing(Store(":memory:")) as target:
+        target.import_snapshot("default", snapshot, operation_id="restore", expected_version=0)
+        row, = Tasks(target, actor="reader").guide("g")["conditions"]
+        assert row["assessment_version"] is None
+        assert not row["evidence"] and not row.get("evidence_refs")
+
+
+@pytest.mark.parametrize("bad", [False, 0, [], {}])
+def test_invalid_evidence_never_writes_a_new_verdict_but_old_receipts_replay(team, bad):
+    saved = legacy(team, "unmet", op="old", evidence=bad)
+    head = team.engine.head("default")
+    assert team.assess("c", "unmet", op="old", evidence=bad) == saved
+    with pytest.raises(DomainError) as error:
+        team.assess("c", "met", op="new", evidence=bad)
+    assert error.value.code == "invalid"
+    assert team.get("c") == saved and team.engine.head("default") == head

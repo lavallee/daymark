@@ -232,6 +232,44 @@
   max-width: 62ch;
   margin: 0 0 20px;
 }
+.dm-tiles {
+  min-inline-size: 0;
+  max-width: 34rem;
+  padding: 0;
+  margin: 1.6rem 0;
+  border: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dm-tiles legend { padding: 0 0 .75rem; font: 600 1rem/1.4 var(--text); }
+.dm-tiles input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.dm-tiles label {
+  flex: 1 0 40px;
+  font: 500 1.05rem/44px var(--data);
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.dm-tiles input:checked + label { background: var(--ink); color: var(--bg); }
+.dm-tiles label:hover { border-color: var(--ink); }
+.dm-tiles input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dm-construction { display: none; order: 1; width: 100%; padding-top: .65rem; min-height: 8rem; }
+.dm-tiles input:checked + label + .dm-construction { display: block; }
+.dm-units { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin-top: 6px; }
+.dm-units span {
+  background: var(--surface-tint);
+  font: 500 .9rem/2rem var(--data);
+  text-align: center;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+.dm-piece-3 { grid-column: span 3; }
+.dm-piece-5 { grid-column: span 5; }
+.dm-piece-2 { grid-column: span 2; }
+.dm-units .dm-gap { background: transparent; color: var(--accent); border: 1px dashed currentColor; }
 .dm-walkthrough-wrap details {
   border-top: 1px solid var(--rule);
   padding: 14px 0;
@@ -349,6 +387,7 @@
       </a>
       <div class="adm-nav-links">
         <a href="#handoff">Handoff</a>
+        <a href="#paths">Team proof</a>
         <a href="#walkthrough">Walkthrough</a>
         <a href="vs-beads-and-linear.html">Compare</a>
         <a href="#start">Quickstart</a>
@@ -453,7 +492,82 @@ Nothing is ready for these filters. Repeat with --explain to see what is held.</
 
     <div class="dm-walkthrough-wrap">
 <!-- daymark:walkthrough -->
-<section aria-labelledby="paths"><h2 id="paths">When a counterexample changes the plan</h2>\n<p>Two agents try to find the smallest number from which every whole number can be made by adding 3s and 5s. One starts at 5. The other checks for a gap. Follow the same proposal through three views from a simulated team.</p>\n<details name="paths-example" open>\n<summary>Why do two successful checks fall short?</summary>\n<p>From <code>daymark --as reader guide tiles</code></p>\n<pre><code>edge · against · Neither 7 nor 7 minus 5 is divisible by 3.\nsample · supports · 5 and 6 work. This leaves other totals open.\nReports disagree. Compare the references and choose a test that distinguishes them.</code></pre></details>\n<details name="paths-example">\n<summary>What happens when the reviewer says stop?</summary>\n<p>From <code>daymark --as solver guide tiles</code></p>\n<pre><code>edge · waiting · Find three consecutive totals after 7.\nsample · waiting · A single gap rules out 5.\nRead the review before explicitly resuming, finishing or cancelling this path.</code></pre></details>\n<details name="paths-example">\n<summary>What makes 8 the first gap-free total?</summary>\n<p>From <code>daymark --as desk guide tiles</code></p>\n<pre><code>cover · met · Construct each base, then add 3 as often as needed. [proof:step:8]\nleast · met · 7 is impossible, so 8 is the least cutoff. [check:edge:7]\nCheck the outcome with its stakeholders before explicitly closing this goal.</code></pre></details>\n<p>8 = 3 + 5, 9 = 3 + 3 + 3 and 10 = 5 + 5. Add 3 to get the next three totals. The gap at 7 rules out any smaller cutoff. <a href="outcome-paths.md">Read the team guide</a>.</p></section>
+<section aria-labelledby="paths"><h2 id="paths">When a counterexample changes the plan</h2>
+<p>Two agents try to find the smallest number from which every whole number can be made by adding 3s and 5s. One starts at 5. The other checks for a gap. Follow the same proposal through three views from a simulated team.</p>
+<fieldset class="dm-tiles"><legend>Try a total with tiles of length 3 and 5</legend>
+<input type="radio" name="total" id="tile-5" aria-describedby="result-5">
+<label for="tile-5">5</label>
+<div id="result-5" class="dm-construction"><strong>5 = 5</strong>
+<div class="dm-units" aria-hidden="true">
+<span class="dm-piece-5">5</span>
+</div>
+</div>
+<input type="radio" name="total" id="tile-6" aria-describedby="result-6">
+<label for="tile-6">6</label>
+<div id="result-6" class="dm-construction"><strong>6 = 3 + 3</strong>
+<div class="dm-units" aria-hidden="true">
+<span class="dm-piece-3">3</span>
+<span class="dm-piece-3">3</span>
+</div>
+</div>
+<input type="radio" name="total" id="tile-7" aria-describedby="result-7" checked>
+<label for="tile-7">7</label>
+<div id="result-7" class="dm-construction"><strong>7 leaves a gap. Two 3s leave 1. A single 5 leaves 2.</strong>
+<div class="dm-units" aria-hidden="true">
+<span class="dm-piece-3">3</span>
+<span class="dm-piece-3">3</span>
+<span class="dm-gap dm-piece-1">1</span>
+</div>
+<div class="dm-units" aria-hidden="true">
+<span class="dm-piece-5">5</span>
+<span class="dm-gap dm-piece-2">2</span>
+</div>
+</div>
+<input type="radio" name="total" id="tile-8" aria-describedby="result-8">
+<label for="tile-8">8</label>
+<div id="result-8" class="dm-construction"><strong>8 = 3 + 5</strong>
+<div class="dm-units" aria-hidden="true">
+<span class="dm-piece-3">3</span>
+<span class="dm-piece-5">5</span>
+</div>
+</div>
+<input type="radio" name="total" id="tile-9" aria-describedby="result-9">
+<label for="tile-9">9</label>
+<div id="result-9" class="dm-construction"><strong>9 = 3 + 3 + 3</strong>
+<div class="dm-units" aria-hidden="true">
+<span class="dm-piece-3">3</span>
+<span class="dm-piece-3">3</span>
+<span class="dm-piece-3">3</span>
+</div>
+</div>
+<input type="radio" name="total" id="tile-10" aria-describedby="result-10">
+<label for="tile-10">10</label>
+<div id="result-10" class="dm-construction"><strong>10 = 5 + 5</strong>
+<div class="dm-units" aria-hidden="true">
+<span class="dm-piece-5">5</span>
+<span class="dm-piece-5">5</span>
+</div>
+</div>
+</fieldset>
+<details name="paths-example" open>
+<summary>Why do two successful checks fall short?</summary>
+<p>From <code>daymark --as reader guide tiles</code></p>
+<pre><code>edge · against · Neither 7 nor 7 minus 5 is divisible by 3.
+sample · supports · 5 and 6 work. This leaves other totals open.
+Reports disagree. Compare the references and choose a test that distinguishes them.</code></pre></details>
+<details name="paths-example">
+<summary>What happens when the reviewer says stop?</summary>
+<p>From <code>daymark --as solver guide tiles</code></p>
+<pre><code>edge · waiting · Find three consecutive totals after 7.
+sample · waiting · A single gap rules out 5.
+Read the review before explicitly resuming, finishing or cancelling this path.</code></pre></details>
+<details name="paths-example">
+<summary>What makes 8 the first gap-free total?</summary>
+<p>From <code>daymark --as desk guide tiles</code></p>
+<pre><code>cover · met · Construct each base, then add 3 as often as needed. [proof:step:8]
+least · met · 7 is impossible, so 8 is the least cutoff. [check:edge:7]
+Check the outcome with its stakeholders before explicitly closing this goal.</code></pre></details>
+<p>8 = 3 + 5, 9 = 3 + 3 + 3 and 10 = 5 + 5. Add 3 to get the next three totals. The gap at 7 rules out any smaller cutoff. Use <code>daymark swarm tiles</code> to divide the checks between participants.</p><p><a href="outcome-paths.md">Coordinate the team</a> or <a href="work-exchange.md">connect your own runner</a>.</p></section>
 <section aria-labelledby="walkthrough"><h2 id="walkthrough">Plan an event</h2>
 <p>It is May 1. The venue needs a deposit by May 8. The invitation needs a draft and an approval. Someone has suggested a poster. Explore the same workspace from four points of view.</p>
 <details name="event-example" open>

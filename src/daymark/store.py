@@ -1169,7 +1169,20 @@ class Store:
 
         return views.projects(self, workspace, now=now, scope=scope)
 
-    def _execute(self, workspace, operation_id, action, payload, expected_version):
+    def _reserve(self, workspace, operation_id, intent, select):
+        """Bind an application selection to the same write lock and receipt as its claim.
+
+        Only the local verb supplies a read function. Never take a query or
+        candidate from a wire request. The normal claim checks the selected version.
+        """
+        with self._transaction():
+            self._actor, self._authenticated = intent["owner"], True
+            try:
+                return self._execute(workspace, operation_id, "take", intent, 0, select=select)
+            finally:
+                self._actor, self._authenticated = None, False
+
+    def _execute(self, workspace, operation_id, action, payload, expected_version, *, select=None):
         if action == "take" and payload.get("owner") != self._actor:
             invalid("Take requires the owner to match the acting worker")
         if action in {"create", "update"} and "obviated" in payload:
@@ -1217,7 +1230,7 @@ class Store:
         if taking:
             if expected_version != 0:
                 raise DomainError("conflict", "Selecting work requires version zero")
-            candidate = self._take_candidate(workspace, payload, now)
+            candidate = select(now) if select else self._take_candidate(workspace, payload, now)
             if candidate is None:
                 empty = {"task": None}
                 self._record(workspace, operation_id, digest, empty)
@@ -1226,7 +1239,7 @@ class Store:
             # attribute its event to the caller's actual operation ID.
             action = "claim"
             expected_version = candidate["version"]
-            payload = {key: value for key, value in payload.items() if key not in {"scope", "context", "project"}}
+            payload = {k: v for k, v in payload.items() if k in {"owner", "lease_seconds"}}
             payload["id"] = candidate["id"]
         before = None
         pending_obviation = None
@@ -1474,6 +1487,14 @@ class Store:
         data = self._validated(raw)
         if guard is not None:
             paths.guard_condition(self, data, guard, proposal=action == "create")
+        if action == "update" and data["kind"] == "goal":
+            pin = data["metadata"].get("daymark.bottleneck")
+            if (isinstance(pin, dict) and isinstance(pin.get("condition_id"), str)
+                    and pin != before["metadata"].get("daymark.bottleneck")):
+                condition = self.get(workspace, pin["condition_id"])
+                if (condition["kind"] != "condition" or condition["goal_id"] != data["id"]
+                        or condition["archived"] or condition["status"] == "cancelled"):
+                    raise DomainError("conflict", "The pinned condition changed. Review it again.")
         paths.guard_review(self, before, data, action, review_key, self._actor)
         if action != "note":
             self._guard_actor(workspace, before, None if action == "delete" else data)
@@ -1705,17 +1726,25 @@ class Store:
         if context is not None and (not isinstance(context, str) or not 1 <= len(context) <= 128):
             invalid("Context must be an entity ID")
         filters = {key: payload[key] for key in ("context", "project") if key in payload}
-        ready = self.ready(workspace, now=now, limit=1, next_move="agent", scope=scope, **filters)
+        from . import views
+
+        ready = views.ready(self, workspace, now=now, limit=1, next_move="agent", scope=scope,
+                            claimant=owner, **filters)
         return ready[0] if ready else None
 
     def _claim_action(self, raw, before, action, payload, now):
         """Take or give back an expiring working claim; one live holder at a time."""
-        if set(payload) - {"id", "owner", "lease_seconds"}:
+        if set(payload) - {"id", "owner", "lease_seconds", "require_live"}:
             invalid("Unexpected claim fields")
         owner, lease = payload.get("owner"), payload.get("lease_seconds", 3600)
         held = before["claimed_by"] is not None and normalize_now(
             before["claim_until"]
         ) > normalize_now(now)
+        if "require_live" in payload:
+            if action != "release" or payload["require_live"] is not True:
+                invalid("Only release can require a live claim")
+            if not held or before["claimed_by"] != self._actor or owner != self._actor:
+                raise DomainError("conflict", "Only the current holder can hand back this claim")
         if action == "release":
             if "lease_seconds" in payload:
                 invalid("Unexpected claim fields")
@@ -1904,6 +1933,24 @@ class Store:
                 (f"propose_only:{workspace}", canonical(cleaned)),
             )
             return cleaned
+
+    def answer_with_grant(self, workspace, operation_id, request, answer):
+        """Commit the answer batch and one local grant, each with its own receipt.
+
+        Entity exports include the batch receipt but never the grant or its
+        configuration receipt. A restored answer alone cannot create authority.
+        """
+        with self._transaction():
+            existing = self.receipt(workspace, operation_id) is not None
+            result, fields = answer()
+
+            def issue():
+                if existing:
+                    raise DomainError("conflict", "No local grant receipt for this recorded answer")
+                return self.create_grant(workspace, **fields), {}
+
+            grant = self._configuration_operation(workspace, "answer-grant:", operation_id, request, issue)
+            return {**result, "standing_grant": grant}
 
     def create_grant(
         self,
@@ -2650,6 +2697,12 @@ class Store:
                 else None
             ),
         }
+        if brief := paths.path_brief(data):
+            # A recurring test keeps its terms. A new round has no observation yet.
+            raw["metadata"] = {
+                **data["metadata"], paths.PATH: {k: brief[k] for k in ("test", "stop", "reviewer")}
+            }
+            raw["metadata"].pop(paths.coordination.QUESTION, None)
         child = self._validated(raw)
         self._put(child)
         self._validate_entity(child)

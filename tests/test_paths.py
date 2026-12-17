@@ -408,8 +408,8 @@ def test_registered_person_is_one_reviewer_under_name_or_id(team):
 
 def test_replay_receipts_survive_new_aliases_but_bind_original_intent(team):
     worker, _ = team
-    args = dict(reviewer="outsider", op="proposal", condition_version=1, source_version=4,
-                source="daymark:message:msg-1")
+    args = {"reviewer": "outsider", "op": "proposal", "condition_version": 1, "source_version": 4,
+            "source": "daymark:message:msg-1"}
     task = propose(worker, **args)
     version = worker.accept("try")["version"]
     reporter = Tasks(worker.engine, actor="unregistered")
@@ -537,3 +537,152 @@ def test_explicit_reporter_cancellation_withdraws_without_claiming_review(team):
     assert "withdrawn" in worker.guide("goal")["next"]["reason"]
     with pytest.raises(DomainError):
         reviewer.answer("try", choice=3, question_key=key)
+
+
+@pytest.mark.parametrize("operation", ["archive", "merge"])
+def test_no_inbox_request_when_directory_can_no_longer_supply_an_independent_review(team, operation):
+    worker, reviewer = team
+    if operation == "merge":
+        reviewer = Tasks(worker.engine, actor="new-reviewer")
+        worker = Tasks(worker.engine, actor="new-worker")
+        propose(worker, reviewer="new-reviewer")
+        version = worker.accept("try")["version"]
+    else:
+        version = start(worker)
+    worker.report("try", **RESULT, expected_version=version)
+    key = reviewer.inbox()["to_answer"][0]["key"]
+    if operation == "merge":
+        worker.actor_add("Two roles", id="both", aliases=["new-reviewer", "new-worker"], type="agent")
+    else:
+        reviewer.archive("review")
+    assert reviewer.inbox()["to_answer"] == []
+    task = reviewer.guide("goal")["paths"][0]
+    assert task["review_blocked"] and not task["question"]
+    move = worker.guide("goal")["next"]
+    assert move["kind"] == "revisit" and move["actor"] == worker.actor
+    with pytest.raises(DomainError):
+        reviewer.answer("try", choice=1, question_key=key)
+    assert worker.cancel("try")["status"] == "cancelled"
+
+
+def test_short_registered_ids_with_long_titles_still_receive_questions(team):
+    worker, _ = team
+    worker.actor_add("x" * 201, id="helper", type="agent")
+    propose(worker, reviewer="helper")
+    worker.report("try", **RESULT, expected_version=worker.accept("try")["version"])
+    helper = Tasks(worker.engine, actor="helper")
+    key = helper.inbox()["to_answer"][0]["key"]
+    assert helper.answer("try", choice=1, question_key=key)["next_move"] == "agent"
+
+
+def test_exact_actor_ids_do_not_redirect_to_trimmed_lookalikes(team):
+    worker, _ = team
+    for name in ("r", " r ", "d", " d "):
+        worker.actor_add("Actor " + repr(name), id=name, type="agent")
+    original = propose(worker, reviewer=" r ", delegate=" d ", op="padded")
+    assert original["delegate_id"] == " d " and original["metadata"][PATH]["reviewer"] == " r "
+    version = worker.accept("try")["version"]
+    Tasks(worker.engine, actor=" d ").report("try", **RESULT, expected_version=version)
+    assert not Tasks(worker.engine, actor="r").inbox()["to_answer"]
+    reviewer = Tasks(worker.engine, actor=" r ")
+    key = reviewer.inbox()["to_answer"][0]["key"]
+    reviewer.answer("try", choice=2, question_key=key)
+    report = worker.guide("goal")["paths"][0]["path"]["report"]
+    assert report["by"] == " d " and report["answer"]["by"] == " r "
+    assert propose(worker, reviewer=" r ", delegate=" d ", op="padded") == original
+    with pytest.raises(DomainError):
+        propose(worker, reviewer="r", delegate="d", op="padded")
+
+
+@pytest.mark.parametrize("source", [" : : ", "x: :y", "x:y:   ", {"system": " ", "kind": "y", "id": "a"}])
+def test_a_path_source_requires_three_nonblank_parts(team, source):
+    worker, _ = team
+    with pytest.raises(DomainError):
+        propose(worker, source=source)
+    assert worker.engine.list("default", "task") == []
+
+
+def test_worker_does_not_take_reviewers_work_or_a_named_peers_test(team):
+    worker, reviewer = team
+    propose(worker, delegate="run")
+    worker.accept("try")
+    worker.add("Unrelated agent work", id="free", move="agent")
+    assert reviewer.take()["id"] == "free"
+    assert Tasks(worker.engine, actor="peer").take() is None
+    assert worker.take()["id"] == "try"
+
+
+def test_cancelled_or_dismissed_proposal_cannot_turn_into_approved_work(team):
+    worker, reviewer = team
+    propose(worker)
+    worker.engine.set_policy("default", deciders=[reviewer.actor])
+    with pytest.raises(DomainError):
+        worker.cancel("try")
+    reviewer.dismiss("try")
+    with pytest.raises(DomainError):
+        worker.reopen("try")
+    assert worker.take() is None
+
+
+@pytest.mark.parametrize("disposition", ["cancel", "done"])
+def test_later_counterexample_reopens_the_judgment_question_even_on_met_conditions(team, disposition):
+    worker, reviewer = team
+    version = start(worker)
+    worker.assess("covered", "met", evidence="The short proof worked")
+    worker.report("try", **RESULT, expected_version=version)
+    reviewer.answer("try", choice=3, question_key=reviewer.inbox()["to_answer"][0]["key"])
+    getattr(worker, disposition)("try")
+    guide = reviewer.guide("goal")
+    assert guide["next"]["kind"] == "assess"
+    assert guide["conditions"][0]["reports_since_assessed"] == ["try"]
+    assert reviewer.guide()["goals"][0]["next"]["kind"] == "assess"
+    worker.assess("covered", "met", evidence="7 was outside the revised claim")
+    worker.note("try", "Administrative note")
+    assert reviewer.guide("goal")["next"]["kind"] == "confirm"
+
+
+def test_cancel_after_stop_preserves_counterevidence_in_a_comparison(team):
+    worker, reviewer = team
+    worker.report("try", **RESULT, expected_version=start(worker))
+    reviewer.answer("try", choice=3, question_key=reviewer.inbox()["to_answer"][0]["key"])
+    worker.cancel("try")
+    propose(worker, id="other")
+    worker.report("other", "supports", evidence="A second approach", ref="trial:two",
+                  expected_version=worker.accept("other")["version"])
+    assert "reconcile" in {m["kind"] for m in reviewer.guide("goal")["moves"]}
+
+
+def test_next_round_has_terms_but_no_duplicated_observation(team):
+    worker, reviewer = team
+    start(worker)
+    version = worker.edit("try", every="FREQ=DAILY")["version"]
+    worker.report("try", **RESULT, expected_version=version)
+    reviewer.answer("try", choice=3, question_key=reviewer.inbox()["to_answer"][0]["key"])
+    worker.done("try")
+    child, = [t for t in worker.engine.list("default", kind="task") if t["id"] != "try"]
+    assert child["metadata"][PATH] == TERMS
+    assert QUESTION not in child["metadata"] and child["notes"] == []
+
+
+def test_concurrent_condition_retirement_cannot_install_a_dropped_pin(team, monkeypatch):
+    worker, peer = team
+    execute = worker.engine.execute
+
+    def cancel_first(*args, **kwargs):
+        monkeypatch.setattr(worker.engine, "execute", execute)
+        peer.cancel("covered")
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(worker.engine, "execute", cancel_first)
+    with pytest.raises(DomainError) as exc:
+        worker.set_bottleneck("goal", "covered", expected_version=1)
+    assert exc.value.code == "conflict" and worker.get("goal")["metadata"] == {}
+
+
+def test_explicit_empty_duration_is_distinct_from_unspecified(team):
+    worker, _ = team
+    worker.add("A short activity", id="short", minutes=5, actual_minutes=3)
+    assert worker.edit("short", minutes=None)["estimate_minutes"] == 5
+    saved = worker.edit("short", minutes="", actual_minutes="", op="clear")
+    assert saved["estimate_minutes"] is saved["actual_duration_minutes"] is None
+    assert worker.edit("short", minutes="", actual_minutes="", op="clear") == saved

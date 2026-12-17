@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Work exchange v1",
+  "description": "A single JSON CloudEvent. Validate bytes, uniqueness, Unicode scalars, calendar dates, origin, correlation and expiry separately.",
+  "type": "object",
+  "required": ["specversion", "source", "id", "type", "datacontenttype", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "specversion": {"const": "1.0"},
+    "source": {"$ref": "#/$defs/source"},
+    "id": {"$ref": "#/$defs/id"},
+    "type": {"enum": ["io.github.lavallee.work.v1.offered", "io.github.lavallee.work.v1.returned"]},
+    "datacontenttype": {"const": "application/json"},
+    "data": {"type": "object"}
+  },
+  "if": {"properties": {"type": {"const": "io.github.lavallee.work.v1.offered"}}},
+  "then": {"properties": {"data": {"$ref": "#/$defs/offered"}}},
+  "else": {"properties": {"data": {"$ref": "#/$defs/returned"}}},
+  "$defs": {
+    "source": {
+      "type": "string",
+      "maxLength": 45,
+      "pattern": "^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "id": {"type": "string", "maxLength": 64, "pattern": "^[0-9a-f]{64}$"},
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]",
+      "not": {"pattern": "\u0000"}
+    },
+    "offered": {
+      "type": "object",
+      "required": ["title", "test", "stop", "expiresAt"],
+      "maxProperties": 12,
+      "additionalProperties": false,
+      "propertyNames": {"not": {"pattern": "[^a-zA-Z0-9.-]"}},
+      "patternProperties": {
+        "^x-[a-z][a-z0-9.-]{0,62}$": {"$ref": "#/$defs/text", "maxLength": 256}
+      },
+      "properties": {
+        "title": {"$ref": "#/$defs/text", "maxLength": 2000},
+        "test": {"$ref": "#/$defs/text", "maxLength": 1000},
+        "stop": {"$ref": "#/$defs/text", "maxLength": 1000},
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 27,
+          "$comment": "Enforce month lengths even when format checks are disabled. Leap years divide by four, except centuries that do not divide by 400.",
+          "not": {"pattern": "^0000|^[0-9]{4}-((04|06|09|11)-31|02-3[01])"},
+          "if": {"pattern": "^[0-9]{4}-02-29"},
+          "then": {"pattern": "^([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-"},
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{6}Z$"
+        }
+      }
+    },
+    "returned": {
+      "type": "object",
+      "required": ["offerId", "offerSource", "jobId", "status", "summary", "reference"],
+      "maxProperties": 14,
+      "additionalProperties": false,
+      "propertyNames": {"not": {"pattern": "[^a-zA-Z0-9.-]"}},
+      "patternProperties": {
+        "^x-[a-z][a-z0-9.-]{0,62}$": {"$ref": "#/$defs/text", "maxLength": 256}
+      },
+      "properties": {
+        "offerId": {"$ref": "#/$defs/id"},
+        "offerSource": {"$ref": "#/$defs/source"},
+        "jobId": {"$ref": "#/$defs/text", "maxLength": 128},
+        "status": {"enum": ["succeeded", "needs_review", "failed", "escalated", "parked", "cancelled"]},
+        "summary": {"$ref": "#/$defs/text", "maxLength": 700},
+        "reference": {"$ref": "#/$defs/text", "maxLength": 500}
+      }
+    }
+  }
+}

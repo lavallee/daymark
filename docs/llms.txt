@@ -37,6 +37,10 @@ Every read/write command supports `--json`, `--db PATH`, `--workspace NAME`, and
 
 - `daymark prime` — session startup summary: workspace, ready work, waits, and remembered facts.
 - `daymark guide [GOAL] [--for WHO]` — contributions across open goals or a comparison of paths and evidence for one goal, workspace-wide.
+- `daymark swarm GOAL [--for WHO] [--max-active 3]` — preview active claims and reviews, workspace-wide for this goal.
+- `daymark --as WORKER join GOAL --max-active 3 --op ID` — reserve one eligible task. Guard the suggestion with `--if-task ID --if-version N`. Recheck the live claim before working.
+- `daymark --as WORKER offer TASK --origin URN --if-version N` — export a check from the current claim. Approve and deliver separately.
+- `daymark --as WORKER receive TASK --origin URN --runner URN --if-version N --file RETURN.json` — send a correlated result to review. Its event supplies the retry ID.
 - `daymark link TASK CONDITION --if-version N` — connect existing work without replacing links.
 - `daymark path CONDITION TITLE --test T --stop S --reviewer WHO` — propose a test for a decision.
 - `daymark report TASK SIGNAL --evidence T --ref REF --if-version N` — send supports, against or inconclusive to the reviewer through their task inbox. A separate `assess` judges the condition.
@@ -98,11 +102,12 @@ Low-level engine: `store.execute(workspace, op_id, verb, payload, expected_versi
 1. **Strict date grammar:** Accepted forms are `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM`, `tomorrow`, `fri`, `+3d`, `fri 09:00`. Daymark never guesses free-form dates; invalid dates fail with code `invalid`.
 2. **Deadlines vs plans:** `--due` is a hard cutoff (can become overdue); `--plan` is an intention that leaves the task actionable today. Moving a plan never moves a deadline.
 3. **Workspace isolation:** Workspaces are hard boundaries even inside one SQLite file; verify with `daymark where --json` or `daymark_prime` before writing.
-4. **Idempotent writes (`op` & `expected_version`):** Always pass a distinct `op` per new intent and reuse the exact same `op` on retry; pass `expected_version` (and `review_token` where available) on updates, notes, and claims to prevent lost updates (`conflict`).
+4. **Idempotent writes (`op` & `expected_version`):** Except for `receive`, which derives its own receipt key, pass a distinct `op` per new intent and reuse the exact same `op` on retry; pass `expected_version` (and `review_token` where available) on updates, notes, and claims to prevent lost updates (`conflict`).
 5. **Read-only MCP requires an existing DB:** `daymark mcp --read-only` refuses missing databases; run `daymark init --here` first.
 
 ## Documentation
 
+- [Work exchange](work-exchange.md) — portable check, independent runner and Open Factory Spec example
 - [Outcome paths](outcome-paths.md) — compare tests, review findings and change course
 - [Agent guide](agents.md) — first use, dates, reading, writing, errors, and safe retries
 - [MCP clients](mcp.md) — read-only first connection, scoped pickup, structured results, and recovery

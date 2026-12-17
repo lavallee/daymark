@@ -112,6 +112,53 @@ does not present older ones as its basis. Completing work or receiving
 an answer never marks the condition met. Even after every condition is met,
 check the result with the affected people before closing the goal.
 
+## Divide the work and protect the review
+
+Give each participant a distinct identity. Decide together how many
+simultaneous checks fit the budget and which evidence could make further
+work unnecessary. A single worker can often check dependent steps more
+cheaply. Parallelize independent obligations such as the bases, induction
+step and minimality. Use two different tests of a disputed claim when a
+false positive would matter. Record a contradiction before trying to
+resolve it. A vote cannot disprove a counterexample.
+
+```sh
+daymark --as solver swarm tiles --max-active 3 --json
+daymark --as solver join tiles --max-active 3 --minutes 60 --op pick-1 --json
+```
+
+A preview reads the selected goal across the whole workspace. It shows
+up to eight entries each for active claims, available tasks and reviews.
+Count each linked task once, even if it helps several conditions. Check
+the guide for the remaining work. A preview for another actor is only a
+perspective. A join uses the acting identity. Include `--if-task TASK
+--if-version N` to claim just the suggested task at the version you saw.
+
+The selection runs inside the claim transaction. It checks eligibility
+again with the store's clock. It favors uncovered conditions before
+delegation, a pinned bottleneck, priority and stable IDs. A participant
+holding a live claim or owing a review on this goal gets no further
+selection. Another worker can take over an expired claim. A retry with
+the same operation returns the original selection, including an empty
+one. Re-read `show TASK` before acting. Return unfinished work with
+`release TASK --note TEXT` or report the result.
+
+The limit of three is a cooperative starting point, adjustable from 1 to
+64 for a call. Agree on the same value across participants. Ordinary
+claims and other clients can exceed it. A lease alone says nothing about
+who is online or what they are authorized to do. A participant can use a
+[portable check](work-exchange.md) instead of performing the task locally.
+No command in this sequence launches a process or sends a message to a
+runner.
+
+Run `python examples/swarm.py` in an installed checkout. The same five
+tasks include three high-priority checks of one condition. With three
+selections, the priority queue covers one condition. A participant who
+plans three different checks and three participants using `join` each
+cover all three. This demonstrates allocation in this example. Compare
+quality at matched cost, including review time, before increasing the
+team. A different queue can produce a different result.
+
 ## From a conversation to one proposal
 
 Use `--source daymark:message:MESSAGE_ID` on `path` for a message you are

@@ -249,4 +249,21 @@ This task-specific heuristic is called by `Tasks.guide` and has no
 persistent profile setting. It neither claims work nor predicts success.
 `paths.py` validates a convention on ordinary tasks. The authoritative
 version, lease, note, proposal and atomic batch rules stay in the Store.
+`strategies/swarm.py` orders live work, pending reviews and uncovered
+conditions in one goal. The strategy only reads the guide. `Tasks.join`
+supplies the selection as a local callback inside `Store._reserve`. This
+extends the existing `take` transaction and binds even an empty result
+to the worker and the original goal, limit, lease and optional guards.
+The callback is never supplied by a client. There is no persistent team
+configuration.
+
+`exchange.py` describes a narrow pair of portable [events](work-exchange.md).
+`Tasks.offer` projects a live claim without writing. `Tasks.receive`
+uses the existing question batch with a live release precondition and
+correlated receipt in `daymark.path` metadata. An exact retry rebuilds
+the original request before checking mutable state. A source is a routing
+identifier. The holder and the transport remain responsible for determining
+the trusted runner. Neither this protocol nor an external workflow changes
+which participant may assess an outcome.
+
 See [outcome paths](outcome-paths.md) and [decisions](decisions.md#steering-a-shared-outcome).

@@ -82,8 +82,8 @@ class Directory:
         names = {name, entity["id"], *(entity.get("aliases") or ())}
         # Titles may be shared. An ambiguous display name must never route
         # a question to an unrelated actor who has the same title.
-        if self.person(entity["title"], inbox=True) == entity["id"]:
+        if len(entity["title"]) <= 200 and self.person(entity["title"], inbox=True) == entity["id"]:
             names.add(entity["title"])
         if entity.get("messaging_principal"):
             names.add(entity["messaging_principal"])
-        return entity["id"], names, entity
+        return entity["id"], {s for s in names if 1 <= len(s) <= 200}, entity

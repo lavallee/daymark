@@ -63,6 +63,12 @@ to a named reviewer. A counterexample may stop one path and help another.
 `python examples/outcome-paths.py` in an installed checkout to follow
 a simulated team from a failed conjecture to a checked argument.
 
+Use `daymark swarm GOAL` to see where another participant could help.
+`daymark --as WORKER join GOAL` reserves one eligible task. The team
+agrees on a shared limit. One worker can also send a bounded check to a
+[runner of their choice](docs/work-exchange.md). Try `python examples/swarm.py`
+for an offline comparison with a single participant and a priority queue.
+
 ## For agents
 
 Run `daymark prime` when a session starts. It identifies the workspace and

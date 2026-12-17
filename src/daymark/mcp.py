@@ -47,7 +47,7 @@ _DATES = "due=hard,plan=intended,start=earliest,target=soft. "
 _DATE_FORMS = "YYYY-MM-DD[THH:MM], today/tomorrow/fri/+Nd/+Nw/+Nm."
 _ACTIONS = [
     "done", "skip", "cancel", "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim",
-    "release", "take", "note", "wait", "resume", "defer", "block", "unblock", "forget",
+    "release", "take", "join", "receive", "note", "wait", "resume", "defer", "block", "unblock", "forget",
     "focus", "unfocus", "move", "condition", "link", "path", "report", "assess", "use_profile", "restore_profile", "remind",
     "ask", "answer", "followup", "seen", "park", "intake", "triage", "bank", "bank_keep", "obviate",
 ]  # fmt: skip
@@ -63,7 +63,7 @@ TOOLS = [
         "name": "daymark_view",
         "annotations": {"readOnlyHint": True},
         "description": 'json=data. scope ""=unscoped. show id/source. ready explain. '
-        "guide [id=goal]. inbox/digest/guide by=actor. handoff project/by/after.",
+        "guide [id]. swarm id. offer id/source/expected_version.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -74,6 +74,8 @@ TOOLS = [
                         "advise",
                         "profiles",
                         "guide",
+                        "swarm",
+                        "offer",
                         "explore",
                         "agenda",
                         "activity",
@@ -94,6 +96,7 @@ TOOLS = [
                 },
                 "mode": {"type": "string", "enum": ["list", "due", "pick"]},
                 "fit": {"type": "integer", "minimum": 1, "maximum": 1440},
+                "max_active": {"type": "integer", "minimum": 1, "maximum": 64},
                 "id": {"type": "string"},
                 "text": {"type": "string"},
                 "brief": {"type": "boolean"},
@@ -106,6 +109,7 @@ TOOLS = [
                 "context": {"type": "string"},
                 "project": {"type": "string"},
                 "before_note": {"type": "string"},
+                "expected_version": {"type": "integer", "minimum": 1},
                 "since_version": {"type": "integer", "minimum": 1},
                 "after": {"type": ["integer", "string"]},
                 "json": {"type": "boolean"},
@@ -168,10 +172,8 @@ TOOLS = [
     },
     {
         "name": "daymark_act",
-        "description": "note/done/release:text. wait:on/until. block:on. move:stage/place. "
-        "ask:text,recipient,set. answer:text/choice,question_key. condition:id=goal,text. link:on=condition,expected_version. "
-        "path:id=condition,text,test,stop,recipient. report:signal,evidence,ref,expected_version. "
-        "assess:state,text. See daymark_prime.",
+        "description": "ask(text,recipient) answer(question_key,text/choice) join(id=goal) "
+        "receive(id,source,by,text,expected_version). See daymark_prime.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -194,6 +196,7 @@ TOOLS = [
                 "source": {"type": "string"},
                 "scope": {"type": "string"},
                 "minutes": {"type": "integer"},
+                "max_active": {"type": "integer", "minimum": 1, "maximum": 64},
                 "state": {
                     "type": "string",
                     "enum": ["met", "partly_met", "unmet", "unknown"],
@@ -258,6 +261,8 @@ _VIEW_ARGS = {
     "advise": {"context", "scope", "profile", "set", "drop"},
     "profiles": {"profile", "strategy"},
     "guide": {"id", "by"},
+    "swarm": {"id", "by", "max_active"},
+    "offer": {"id", "source", "expected_version"},
     "explore": {"id", "scope"},
     "agenda": {"days", "scope", "context", "deadlines", "local_day"},
     "activity": {"after", "limit"},
@@ -283,6 +288,8 @@ _ACT_ARGS = {
     "use_profile": {"id", "set", "drop", "expected_version"},
     "restore_profile": {"expected_version"},
     "take": {"scope", "context", "project", "minutes"},
+    "join": {"minutes", "max_active", "on", "expected_version"},
+    "receive": {"source", "by", "text", "expected_version"},
     "note": {"text", "expected_version"},
     "done": {"text", "expected_version"},
     "release": {"text", "expected_version"},
@@ -345,7 +352,9 @@ def _validate_arguments(name, args):
         _validate_value(key, value, schema["properties"][key])
     if name == "daymark_view":
         verb = args["view"]
-        required = ("id",) if verb in {"plan", "roadmap", "goal"} else ()
+        required = ("id",) if verb in {"plan", "roadmap", "goal", "swarm"} else ()
+        if verb == "offer":
+            required = ("id", "source", "expected_version")
         allowed = _VIEW_ARGS.get(verb, set()) | {"view", "json"}
         if verb in {"activity", "watch", "inbox", "handoff"} and "after" in args:
             cursor_number(args["after"])
@@ -357,12 +366,15 @@ def _validate_arguments(name, args):
             "note": ("text",), "wait": ("on",), "remind": ("when", "recipient"),
             "link": ("on", "expected_version"), "condition": ("text",), "path": ("text", "test", "stop", "recipient"),
             "report": ("signal", "evidence", "ref", "expected_version"),
+            "receive": ("source", "by", "text", "expected_version"),
             "ask": ("text", "recipient"), "followup": ("text", "when"),
             "restore_profile": ("expected_version",),
             "defer": ("until",), "block": ("on",), "unblock": ("on",), "assess": ("state",),
             "intake": ("text", "project"), "obviate": ("by", "evidence"),
         }.get(verb, ())
         allowed = _ACT_ARGS.get(verb, set()) | {"action", "op"}
+        if verb == "receive":
+            allowed.remove("op")
         if verb in {"accept", "dismiss", "forget", "undo", "wait", "resume", "restore_profile", "note", "claim", "assess", "report", "link", "answer"} and "expected_version" in args:
             _validate_value(
                 "expected_version", args["expected_version"], {"type": "integer", "minimum": 1}
@@ -447,6 +459,13 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
         if args["action"] == "seen":
             mark = tasks.mark_seen(args.get("recipient"), through=args.get("expected_version"))
             return f"{mark['reader']} has seen through {mark['seq']} of {mark['head']}"
+        if args["action"] == "receive":
+            return tasks.receive(args["id"], args["text"], origin=args["source"], runner=args["by"],
+                                 expected_version=args["expected_version"])
+        if args["action"] == "join":
+            return tasks.join(args["id"], minutes=args.get("minutes", 60),
+                              max_active=args.get("max_active", 3), op=args.get("op"),
+                              expected_task=args.get("on"), expected_version=args.get("expected_version")) or render.EMPTY_JOIN
         if args["action"] == "take":
             return (
                 tasks.take(
@@ -682,7 +701,8 @@ def handle(tasks, message, *, context=None, protocol=_PROTOCOLS[-1], read_only=F
         return _rpc_error(id, -32602, "tools/call requires a name and an arguments object")
     if name not in _TOOLS:
         return _rpc_error(id, -32602, "Unknown tool. Use tools/list for the available names.")
-    if not read_only and name not in _READ_NAMES and "op" not in arguments and isinstance(tasks.engine, Client):
+    if (not read_only and name not in _READ_NAMES and "op" not in arguments and isinstance(tasks.engine, Client)
+            and not (name == "daymark_act" and arguments.get("action") == "receive")):
         # Keep the receipt key here in case the HTTP service commits the write
         # but its reply fails before Tasks can return a result.
         arguments = {**arguments, "op": uuid.uuid4().hex}
@@ -712,7 +732,7 @@ def handle(tasks, message, *, context=None, protocol=_PROTOCOLS[-1], read_only=F
                     result["structuredContent"]["advances"] = value["advances"]
                 if value.get("archived"):
                     result["structuredContent"]["archived"] = True
-                if name == "daymark_act" and arguments["action"] in {"take", "claim", "release"}:
+                if name == "daymark_act" and arguments["action"] in {"take", "join", "claim", "release"}:
                     result["structuredContent"].update(
                         claimed_by=value.get("claimed_by"), claim_until=value.get("claim_until")
                     )
@@ -720,7 +740,7 @@ def handle(tasks, message, *, context=None, protocol=_PROTOCOLS[-1], read_only=F
                         result["structuredContent"]["project_id"] = value["project_id"]
         else:
             text = value
-            if name == "daymark_act" and arguments["action"] == "take" and protocol >= "2025-06-18":
+            if name == "daymark_act" and arguments["action"] in {"take", "join"} and protocol >= "2025-06-18":
                 result["structuredContent"] = {"task": None}
         result["content"] = [{"type": "text", "text": text}]
     except DomainError as exc:
