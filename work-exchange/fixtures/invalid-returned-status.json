@@ -1,0 +1,15 @@
+{
+  "specversion": "1.0",
+  "id": "b54010e8a400d077824327ba32d3bc127abbcd402ae499b09fa0bc96a43c742c",
+  "source": "urn:uuid:22222222-2222-4222-8222-222222222222",
+  "type": "io.github.lavallee.work.v1.returned",
+  "datacontenttype": "application/json",
+  "data": {
+    "offerSource": "urn:uuid:11111111-1111-4111-8111-111111111111",
+    "offerId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "jobId": "tiles-b54010e8a400d077824327ba32d3bc127abbcd402ae499b09fa0bc96a43c742c",
+    "status": "accepted",
+    "summary": "All totals from 8 to 10 have a construction using 3s and 5s.",
+    "reference": "tiles:b54010e8a400d077824327ba32d3bc127abbcd402ae499b09fa0bc96a43c742c"
+  }
+}

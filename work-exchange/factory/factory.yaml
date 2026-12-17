@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "0.2.0",
+  "name": "Check one finite claim",
+  "repositories": [],
+  "workerDefaults": {"model": "local-example"},
+  "networkPolicy": {},
+  "x-work-exchange": {
+    "offered": "io.github.lavallee.work.v1.offered",
+    "returned": "io.github.lavallee.work.v1.returned",
+    "stage": "check",
+    "review": "challenge"
+  },
+  "blueprint": {
+    "worker": "desk",
+    "start": {"to": "check"},
+    "stages": {
+      "check": {
+        "worker": "checker",
+        "inputs": "One authorized, unexpired check, delivered by the operator.",
+        "prompt": "For each total in the agreed range, find counts of 3s and 5s. Stop at the first gap. Leave a trace for the reviewer.",
+        "outputs": "A terminal return with the original correlation, execution status, summary and opaque trace reference.",
+        "to": "challenge"
+      },
+      "challenge": {
+        "worker": "critic",
+        "inputs": "The approved test, terminal return and any trace supplied separately by the operator.",
+        "prompt": "Reconstruct the argument independently. Identify a counterexample or the limits of the evidence. If the trace is missing, flag it.",
+        "outputs": "What was independently checked, where the evidence differs and what remains unknown.",
+        "to": "decision"
+      },
+      "decision": {
+        "worker": "desk",
+        "prompt": "Bring both records to the person responsible for this decision. Keep the broader claim open.",
+        "gates": {
+          "disposition": {
+            "prompt": "Having checked the evidence, how should this path proceed?",
+            "outputs": "Continue, change course or stop, with a reason."
+          }
+        },
+        "to": "end"
+      }
+    }
+  }
+}

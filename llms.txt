@@ -4,12 +4,12 @@
 
 - Docs: https://lavallee.github.io/daymark/
 - Repo: https://github.com/lavallee/daymark
-- Current tagged release: `v0.14.1` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
+- Current tagged release: `v0.15.0` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
 
 ## Install
 
 ```sh
-uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.14.1"
+uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.15.0"
 # Once published to PyPI:
 # uvx --from daymark-core daymark --version
 # uv tool install daymark-core
@@ -29,14 +29,22 @@ daymark ready --move agent
 daymark done draft --note "Draft is in the event folder."
 ```
 
-Runnable offline scripts: `examples/cli-quickstart.sh`, `examples/agent-handoff.sh`, `examples/python-embedded.py`, `examples/project-board.sh`.
+Runnable offline scripts: `examples/cli-quickstart.sh`, `examples/agent-handoff.sh`, `examples/python-embedded.py`, `examples/project-board.sh`, `examples/outcome-paths.py`.
 
 ## Core CLI Commands
 
 Every read/write command supports `--json`, `--db PATH`, `--workspace NAME`, and `--as ACTOR`. Errors return stable codes (`not_found`, `conflict`, `invalid`) with matching non-zero exit codes.
 
 - `daymark prime` — session startup summary: workspace, ready work, waits, and remembered facts.
-- `daymark ready [--move person|agent|question] [--scope S] [--project P] [--explain]` — actionable tasks right now.
+- `daymark guide [GOAL] [--for WHO]` — contributions across open goals or a comparison of paths and evidence for one goal, workspace-wide.
+- `daymark swarm GOAL [--for WHO] [--max-active 3]` — preview active claims and reviews, workspace-wide for this goal.
+- `daymark --as WORKER join GOAL --max-active 3 --op ID` — reserve one eligible task. Guard the suggestion with `--if-task ID --if-version N`. Recheck the live claim before working.
+- `daymark --as WORKER offer TASK --origin URN --if-version N` — export a check from the current claim. Approve and deliver separately.
+- `daymark --as WORKER receive TASK --origin URN --runner URN --if-version N --file RETURN.json` — send a correlated result to review. Its event supplies the retry ID.
+- `daymark link TASK CONDITION --if-version N` — connect existing work without replacing links.
+- `daymark path CONDITION TITLE --test T --stop S --reviewer WHO` — propose a test for a decision.
+- `daymark report TASK SIGNAL --evidence T --ref REF --if-version N` — send supports, against or inconclusive to the reviewer through their task inbox. A separate `assess` judges the condition.
+- `daymark ready [--move person|agent|answer] [--scope S] [--project P] [--explain]` — actionable tasks right now.
 - `daymark agenda [--days N] [--scope S]` — overdue, today, upcoming, waiting, and proposed items.
 - `daymark show ID` — full task detail, blockers, notes, and history.
 - `daymark add "Title" [--id ID] [--due D] [--plan D] [--start D] [--every R] [--after ID] [--move M] [--scope S] [--project P]` — create a task.
@@ -94,11 +102,13 @@ Low-level engine: `store.execute(workspace, op_id, verb, payload, expected_versi
 1. **Strict date grammar:** Accepted forms are `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM`, `tomorrow`, `fri`, `+3d`, `fri 09:00`. Daymark never guesses free-form dates; invalid dates fail with code `invalid`.
 2. **Deadlines vs plans:** `--due` is a hard cutoff (can become overdue); `--plan` is an intention that leaves the task actionable today. Moving a plan never moves a deadline.
 3. **Workspace isolation:** Workspaces are hard boundaries even inside one SQLite file; verify with `daymark where --json` or `daymark_prime` before writing.
-4. **Idempotent writes (`op` & `expected_version`):** Always pass a distinct `op` per new intent and reuse the exact same `op` on retry; pass `expected_version` (and `review_token` where available) on updates, notes, and claims to prevent lost updates (`conflict`).
+4. **Idempotent writes (`op` & `expected_version`):** Except for `receive`, which derives its own receipt key, pass a distinct `op` per new intent and reuse the exact same `op` on retry; pass `expected_version` (and `review_token` where available) on updates, notes, and claims to prevent lost updates (`conflict`).
 5. **Read-only MCP requires an existing DB:** `daymark mcp --read-only` refuses missing databases; run `daymark init --here` first.
 
 ## Documentation
 
+- [Work exchange](work-exchange.md) — portable check, independent runner and Open Factory Spec example
+- [Outcome paths](outcome-paths.md) — compare tests, review findings and change course
 - [Agent guide](agents.md) — first use, dates, reading, writing, errors, and safe retries
 - [MCP clients](mcp.md) — read-only first connection, scoped pickup, structured results, and recovery
 - [Handoff and steering](handoff-steering.md) — `handoff` view, `handoff-first` strategy, `seen` vs `answered`, and guarded pickups
@@ -106,4 +116,4 @@ Low-level engine: `store.execute(workspace, op_id, verb, payload, expected_versi
 - [Work and life](work-and-life.md) — how Daymark works beside Beads, Things, and Todoist
 - [Operations](operations.md) — authenticated HTTP service, recording reminders, transfers, and backups
 - [Architecture](architecture.md) and [strategy extensions](strategy-plugins.md) — kernel contract and pluggable strategies
-- [Examples](https://github.com/lavallee/daymark/blob/v0.14.1/examples/README.md) — standalone CLI, 2-agent + human unlock handoff, embedded Python, and project board scripts
+- [Examples](https://github.com/lavallee/daymark/blob/v0.15.0/examples/README.md) — standalone CLI, 2-agent + human unlock handoff, embedded Python, and project board scripts

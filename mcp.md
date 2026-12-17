@@ -18,9 +18,9 @@ retain their timezone. The current service takes `day_zone` on
 
 ## Connect two agents in five minutes
 
-This walkthrough uses Daymark 0.14.1. Install it from the tag or start in
+This walkthrough uses Daymark 0.15.0. Install it from the tag or start in
 the checkout or unpacked source archive containing this guide. The steps
-below expect `daymark --version` to report `0.14.1`.
+below expect `daymark --version` to report `0.15.0`.
 
 ```sh
 uv sync
@@ -173,7 +173,8 @@ configured separately.
 | `daymark_remember` | `{"text":"Readings use metric units","op":"remember-units-01"}` | Keep a fact across sessions. A task-specific update belongs in a note. |
 | `daymark_act` | `{"action":"intake","text":"Sample idea","project":"P","source":"chat:70:5","set":["channel=chat","received_at=2030-05-01T09:30:00Z"],"op":"capture-chat-70-5"}` | Capture into a project's triage queue. `source` reads in place of the ID later; `set` is provenance kept with the capture (`KEY=VALUE` pairs). Repeat the same call with the same `op` after a lost reply. |
 
-Every write accepts `op`. Generate a distinct operation ID for each new
+Exception for `receive`. Retry with the same event and pins, omitting `op`.
+For other writes generate a distinct operation ID for each new
 intent. Reuse that ID on the *same* request after a timeout, disconnection or
 server restart. A successful replay returns the original operation's result,
 including its original version. Read `show` for the latest state. For an edit
@@ -373,7 +374,8 @@ whose action is prohibited receives `forbidden` (HTTP 403). The bridge
 reports these codes without copying credentials or HTTP response bodies.
 
 When the HTTP service loses a write response, it may already have committed
-the change. The error carries the operation ID in its text and in
+the change. Repeat `receive` with its original event and arguments, without
+`op`. For other writes the error carries the operation ID in its text and in
 `structuredContent.error.operation_id`. Repeat the original arguments with
 that value as `op`. If the caller omitted `op`, the HTTP bridge generated one
 before sending the write. Choose your own key before submission when the
@@ -438,3 +440,52 @@ distinguishes `seen` from `answered`/`picked_up`, and includes `write_guards`
 urgency first. Guard replies and pickups on existing verbs with
 `expected_version` on `daymark_act` (`note`, `claim`, `release`, `done`,
 `wait`, `resume`) and `question_key` on `answer`. [Handoff and steering](handoff-steering.md)
+
+## Shared outcomes
+
+Use `daymark_view` with `{"view":"guide","json":true}` to see one suggested
+move per open goal. Add `"id":"tiles"` to compare all paths to a goal.
+`by` selects a participant's perspective. It grants no authority. Guide
+reads cover the workspace. Use `explore` with `scope` for a narrower request.
+
+Use `daymark_view` with `{"view":"swarm","id":"tiles","max_active":3,"json":true}`
+to compare live work and pending reviews. `by` changes perspective only.
+Use `daymark_act` with `{"action":"join","id":"tiles","max_active":3,
+"on":"edge","expected_version":2,"op":"join-1"}` to take only the
+displayed suggestion. Omit both guards to accept any eligible selection.
+An empty result replays for that operation. Recheck the claim before
+starting work. The default one-hour lease and cooperative limit of three
+are adjustable with `minutes` and `max_active`.
+
+For a [portable check](work-exchange.md) use `daymark_view` with
+`view=offer`, `id=TASK`, `source=COORDINATOR_URN`, `expected_version=N`
+and `json=true`. Keep the mapping private. Authorize delivery separately.
+Use `daymark_act` with `action=receive`, the same `id`, `source` and
+`expected_version`, plus `by=RUNNER_URN` and `text` containing the exact
+return document as a JSON string. Use the configured source identifiers.
+Omit `op`. The event is the retry key. The holder must still own this
+live claim on first receipt. A successful check still requires review.
+
+These are `daymark_act` argument examples. Replace IDs, versions, keys and
+tokens with the values you actually read. Use a new `op` for a new decision.
+
+| Intent | Arguments |
+|---|---|
+| Define a condition | `{"action":"condition","id":"tiles","text":"The bound holds","op":"define-1"}` |
+| Connect a task | `{"action":"link","id":"existing","on":"cover","expected_version":2,"op":"link-1"}` |
+| Propose a path | `{"action":"path","id":"cover","text":"Check small totals","test":"Try 5 through 7","stop":"Any gap","recipient":"reader","op":"path-1"}` |
+| Report an observation | `{"action":"report","id":"sample","signal":"against","evidence":"7 is missing","ref":"check:edge:7","expected_version":3,"op":"result-1"}` |
+| Reply as reviewer | `{"action":"answer","id":"sample","choice":2,"text":"Check 8 through 10","question_key":"KEY","op":"reply-1"}` |
+| Assess separately | `{"action":"assess","id":"cover","state":"unmet","text":"The cutoff 5 fails","set":["check:edge:7"],"expected_version":1,"review_token":"EVIDENCE_TOKEN","op":"verdict-1"}` |
+
+For `assess`, put the condition's `evidence_token` in `review_token` and its
+`version` in `expected_version`. Use the same `guide` read for both values.
+On a conflict, read the linked evidence again before issuing a new judgment.
+
+`condition` accepts a `set` of prerequisite IDs. `path` takes optional
+`delegate`, `project`, `minutes` and `source`. It creates a proposal. A
+decider reads `show` and uses `accept` with the review token before work.
+`report` accepts `supports`, `against` or `inconclusive`. The reviewer reads
+`inbox` and uses the current question key. Only Continue (1) returns work
+to its prior move. Change course (2), Stop (3) and text alone put the task
+on hold. See [the team guide](outcome-paths.md) for trust and replay limits.
