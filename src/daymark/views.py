@@ -1325,23 +1325,28 @@ def resume_effects(item, now):
     }}
 
 
-def _task_trail(store, workspace, item):
-    """Walk back from the live task only as far as local history can prove."""
+def _task_trail(store, workspace, item, *, start=None):
+    """Walk one generation backwards from the live task or a particular receipt."""
     expected = canonical(item)
-    for action, op, before, after in store._entity_history(
-        workspace, item["id"], "e.action,e.operation_id,e.before_data,e.after_data", -1
+    for action, op, actor, before, after in store._entity_history(
+        workspace, item["id"], "e.action,e.operation_id,e.actor,e.before_data,e.after_data", -1
     ):
+        if start is not None and op != start:
+            continue
+        start = None
         if not before or not store._same_materialized_state(after, expected):
             break
-        yield action, op, before, after
+        yield action, op, actor, before, after
         expected = before
 
 
-def accepted_check(store, workspace, item, brief):
+def accepted_check(store, workspace, item, brief, *, trail=None):
     """An open task with imported metadata alone cannot authorize a runner handoff."""
     from .paths import path_brief
 
-    for action, _, before, after in _task_trail(store, workspace, item):
+    if trail is None:
+        trail = _task_trail(store, workspace, item)
+    for action, _, _, before, after in trail:
         if action == "accept":
             original = json.loads(after)
             terms = path_brief(original)
@@ -1353,39 +1358,82 @@ def accepted_check(store, workspace, item, brief):
     return False
 
 
-def _receipt_check(store, workspace, item):
-    """Bind an imported observation to the recorded batch for this task.
-
-    This establishes what this store recorded, never the truth of the claim,
-    authenticity of the sender or the reviewer's subsequent decision.
-    """
+def _recorded_return(store, workspace, key, base, saved, current):
+    """Check the actual actions, member receipts and original reservation."""
     from . import exchange, paths
 
-    brief = paths.path_brief(item)
+    rows = saved.get("results")
+    if saved.get("committed") is not True or not isinstance(rows, list) or len(rows) != 3:
+        return False
+    for i, action in enumerate(("note", "release", "update")):
+        row = rows[i]
+        if (not isinstance(row, dict) or row.get("ok") is not True
+                or row.get("operation_id") != f"{base}:{i}:{action}"
+                or not isinstance(row.get("result"), dict) or row["result"].get("id") != key):
+            return False
+    original = rows[-1]["result"]
+    brief = paths.path_brief(original)
     report = (brief or {}).get("report", {})
+    record = report.get("receipt")
+    if (not record or exchange.return_key(record) != base or not paths.reviewable(original)
+            or original.get("claimed_by") is not None):
+        return False
+    if current is not None:
+        visible = paths.path_brief(current)
+        latest = (visible or {}).get("report", {})
+        expected = {k: v for k, v in latest.items() if k not in ("answer", "withdrawn_by")}
+        if (brief != {**visible, "report": expected} or original["title"] != current["title"]
+                or current.get("created_at") != original["created_at"]):
+            return False
+    last = rows[-1]["operation_id"]
+    trail = _task_trail(store, workspace, current or original, start=None if current else last)
+    update = next((row for row in trail if row[1] == last), None)
+    events = (update, next(trail, None), next(trail, None))
+    if not all(events):
+        return False
+    worker = report["by"]
+    question = original["metadata"]["daymark.question"]
+    steps = (
+        ("update", {"next_move": "answer", "metadata": original["metadata"]}),
+        ("release", {"owner": worker, "require_live": True}),
+        ("note", {"author": worker, "text": paths.review_note(question, report)}),
+    )
+    for row, event, (verb, fields) in zip(reversed(rows), events, steps):
+        action, op, actor, before, after = event
+        if (action != verb or actor != worker or op != row["operation_id"]
+                or after != canonical(row["result"])):
+            return False
+        prior = json.loads(before)
+        _, member = store._receipt(workspace, op, verb, {"id": key, **fields}, prior["version"])
+        if canonical(member) != after:
+            return False
+    # The last iteration read the assignment immediately before the note.
+    terms = paths.path_brief(prior)
+    return bool(terms and prior["claimed_by"] == worker and prior["status"] == "open"
+                and prior["next_move"] == "agent" and not prior["archived"]
+                and all(terms[k] == brief[k] for k in ("test", "stop", "reviewer"))
+                and exchange.offered(prior, terms, record["offerSource"])["id"] == record["offerId"]
+                and accepted_check(store, workspace, prior, terms, trail=trail))
+
+
+def recorded_return(store, workspace, key, base, saved, *, current=None):
+    """Sparse restores may be readable while missing evidence of the handoff."""
+    try:
+        return _recorded_return(store, workspace, key, base, saved, current)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return False
+
+
+def _receipt_check(store, workspace, item):
+    """Verify the local record only. Authentication and the artifact are separate checks."""
+    from . import exchange, paths
+
+    report = (paths.path_brief(item) or {}).get("report", {})
     if "receipt" not in report:
         return {}
     base = exchange.return_key(report["receipt"])
     saved = store.receipt(workspace, base) or {}
-    rows = saved.get("results")
-    if not saved.get("committed") or not isinstance(rows, list) or len(rows) != 3:
-        return {"receipt_verified": False}
-    for i, action in enumerate(("note", "release", "update")):
-        row = rows[i]
-        if (not isinstance(row, dict) or not row.get("ok")
-                or row.get("operation_id") != f"{base}:{i}:{action}"
-                or not isinstance(row.get("result"), dict) or row["result"].get("id") != item["id"]):
-            return {"receipt_verified": False}
-    last = rows[-1]
-    original = last["result"]
-    expected = {k: v for k, v in report.items() if k not in ("answer", "withdrawn_by")}
-    if (paths.path_brief(original) != {**brief, "report": expected}
-            or original.get("title") != item["title"]):
-        return {"receipt_verified": False}
-    for action, op, _, after in _task_trail(store, workspace, item):
-        if op == last["operation_id"]:
-            return {"receipt_verified": action == "update" and after == canonical(original)}
-    return {"receipt_verified": False}
+    return {"receipt_verified": recorded_return(store, workspace, item["id"], base, saved, current=item)}
 
 
 def context(store, workspace, id, *, history=10, now=None, owner=None, actor=None):
@@ -2322,9 +2370,9 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=
             rows = store.db.execute(
                 "SELECT r.target_id,e.data FROM daymark_refs r JOIN daymark_entities e ON "
                 "e.workspace=r.workspace AND e.id=r.source_id WHERE r.workspace=? AND "
-                "r.field='advances' AND (e.archived=0 OR ?) AND r.target_id IN ({}) ORDER BY e.id".format(
-                    ",".join("?" * len(chunk))
-                ), (workspace, _for_guide, *chunk),
+                "r.field='advances' AND {}r.target_id IN ({}) ORDER BY e.id".format(
+                    "" if _for_guide else "e.archived=0 AND ", ",".join("?" * len(chunk))
+                ), (workspace, *chunk),
             )
             for target, data in rows:
                 task = json.loads(data)

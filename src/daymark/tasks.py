@@ -1002,7 +1002,7 @@ class Tasks:
             if op is not None:
                 saved = self.engine.receipt(*self._ws, op)
         if saved is not None:
-            direct = not (saved.get("metadata") or {}).get(OBVIATE)
+            direct = bool(saved.get("obviated")) or not (saved.get("metadata") or {}).get(OBVIATE)
             title = saved.get("title")
         else:
             if current["kind"] != "task" or current["archived"] or current["status"] not in ("open", "waiting", "parked"):
@@ -1253,6 +1253,16 @@ class Tasks:
         # A replacement task can reuse the same ID and version. Keep the
         # original reservation, actor and project checks within the write.
         with self.engine.write_snapshot():
+            saved = self.engine.receipt(self.workspace, base)
+            if saved is not None:
+                intact = views.recorded_return(self.engine, self.workspace, id, base, saved)
+            else:
+                # Only the batch digest binds the complete event, including
+                # ignored extension fields. Never recreate it from fragments.
+                parts = [f"{base}:{i}:{action}" for i, action in enumerate(("note", "release", "update"))]
+                intact = not self.engine.has_operation_traces(self.workspace, id, parts)
+            if not intact:
+                raise DomainError("conflict", "Incomplete return history. Reconcile the original receipt.")
             return self._sequence(id, base, request, build, replay=True)
 
     def release(self, id, *, note=None, op=None, expected_version=None, require_live=False):
@@ -1483,17 +1493,6 @@ class Tasks:
             to = canonical_to
         base, me = self._op_id(op), self._me()
         asker = me or self.actor
-        if grant_scope and hasattr(self.engine, "matching_grant"):
-            grant = self.engine.matching_grant(
-                *self._ws, scope=grant_scope, grantee=asker, response_kind=kind, now=self.now()
-            )
-            if grant:
-                updated = self.note(
-                    id,
-                    f"Auto-approved under standing grant {grant['id']} (scope={grant['scope']}, granted_by={grant['granted_by']}): {text}",
-                    op=base,
-                )
-                return {**updated, "auto_approved_by": grant["id"]}
         request = {
             "ask": text, "to": to, "options": options, "recommend": recommend, "id": id,
             **({"kind": kind} if kind else {}),
@@ -1511,7 +1510,36 @@ class Tasks:
                 **({"grant_scope": grant_scope.strip()} if grant_scope else {}),
             })
 
-        return self._sequence(id, base, request, build, replay=op is not None)
+        def route():
+            # A restored question can have an entity receipt without a
+            # local grant decision. Keep its original request and route.
+            if op is not None and grant_scope:
+                prior = self.engine.receipt(*self._ws, base)
+                if prior and prior.get("committed"):
+                    return self._sequence(id, base, request, build, replay=True)
+            if grant_scope and hasattr(self.engine, "matching_grant"):
+                grant = self.engine.matching_grant(
+                    *self._ws, scope=grant_scope, grantee=asker, response_kind=kind, now=self.now()
+                )
+                if grant:
+                    updated = self.note(
+                        id,
+                        f"Auto-approved under standing grant {grant['id']} (scope={grant['scope']}, granted_by={grant['granted_by']}): {text}",
+                        op=base,
+                    )
+                    return {**updated, "auto_approved_by": grant["id"]}
+            return self._sequence(id, base, request, build, replay=op is not None)
+
+        if self._ws and grant_scope:
+            # Only local grants can be committed with the decision. An exact
+            # retry recovers the original answer, never today's authority.
+            if op is not None:
+                return self.engine._grant_operation(
+                    self.workspace, "grant-ask:", base, {"actor": asker, **request}, route,
+                )
+            with self.engine.write_snapshot():
+                return route()
+        return route()
 
     def answer(
         self,
@@ -1636,33 +1664,39 @@ class Tasks:
             return self.engine.answer_with_grant(*self._ws, base, request, submit)
         return submit()[0]
 
-    def grant_add(self, scope, *, grantee="*", kind=None, rationale=None, expires_at=None, id=None):
-        """Create a visible, scoped, revocable standing grant (both people and agents may create)."""
-        exp = None
-        if expires_at:
+    def grant_add(self, scope, *, grantee="*", kind=None, rationale=None, expires_at=None, id=None, op=None):
+        """Create a visible standing grant. Replay never reactivates revoked authority."""
+        if not self._ws:
+            raise DomainError("invalid", "Standing grants require a local Daymark store")
+        fields = {
+            "scope": scope, "grantee": grantee, "response_kind": kind,
+            "granted_by": self.actor, "rationale": rationale, "id": id, "actor": self.actor,
+        }
+        if expires_at is None:
+            return self.engine.create_grant(self.workspace, **fields, now=self.now(), op=self._op_id(op))
+
+        def issue():
             parsed = parse_when(expires_at, self.timezone, self._now)
             exp = parsed.get("at") or f"{parsed['date']}T23:59:59+00:00"
-        return self.engine.create_grant(
-            *self._ws,
-            scope=scope,
-            grantee=grantee,
-            response_kind=kind,
-            granted_by=self._me() or self.actor,
-            rationale=rationale,
-            expires_at=exp,
-            id=id,
-            now=self.now(),
-            actor=self._me() or self.actor,
-        )
+            return self.engine.create_grant(self.workspace, **fields, expires_at=exp, now=self.now())
 
-    def grant_revoke(self, grant_id):
+        # Resolve "tomorrow" only after receipt lookup, including retries
+        # across a change of date or a daylight-saving transition.
+        request = {**fields, "expression": expires_at, "timezone": self.timezone}
+        return self.engine._grant_operation(self.workspace, "grant-add-date:", self._op_id(op), request, issue)
+
+    def grant_revoke(self, grant_id, *, op=None):
         """Revoke a standing grant while retaining its audit record."""
+        if not self._ws:
+            raise DomainError("invalid", "Standing grants require a local Daymark store")
         return self.engine.revoke_grant(
-            *self._ws, grant_id, revoked_by=self._me() or self.actor, now=self.now()
+            self.workspace, grant_id, revoked_by=self.actor, now=self.now(), op=self._op_id(op)
         )
 
     def grants(self, *, include_revoked=False):
         """List standing grants in this workspace."""
+        if not self._ws:
+            raise DomainError("invalid", "Standing grants require a local Daymark store")
         return self.engine.list_grants(*self._ws, include_revoked=include_revoked, now=self.now())
 
     def propose_only(self):
@@ -1723,6 +1757,7 @@ class Tasks:
 
         self._check_expected_version(expected_version)
         base = self._op_id(op)
+        paths.text(anchor_id, "Anchor ID", 128)
         if not isinstance(steps, (list, tuple)) or not 1 <= len(steps) <= 100:
             raise DomainError("invalid", "Provide 1 to 100 preparation steps")
         request = {
@@ -1774,6 +1809,9 @@ class Tasks:
                 raise DomainError("invalid", "Each step must be 'Title:Nd' or a dict")
             if not isinstance(title, str) or not title.strip() or type(lead_days) is not int or not 0 <= lead_days <= 3650:
                 raise DomainError("invalid", "Each step needs a title and lead_days between 0 and 3650")
+            for name in ("assignee", "delegate"):
+                if name in extra:
+                    paths.identity(extra[name], name)
             prefix = f"Preparation ({lead_days}d before {anchor_id}: "
             if prior:
                 retry = prior if idx == 1 else self._retry_context(key, "create")

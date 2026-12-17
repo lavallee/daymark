@@ -1211,10 +1211,10 @@ def _simple(args, engine) -> int:
     elif name == "grant":
         if args.action == "add":
             g = tasks.grant_add(args.scope, grantee=args.grantee, kind=args.response_kind,
-                                rationale=args.rationale, expires_at=args.expires_at, id=args.id)
+                                rationale=args.rationale, expires_at=args.expires_at, id=args.id, op=op)
             out(g, render.grants_text([g]))
         elif args.action == "revoke":
-            g = tasks.grant_revoke(args.grant_id)
+            g = tasks.grant_revoke(args.grant_id, op=op)
             out(g, render.grants_text([g]))
         else:
             gs = tasks.grants(include_revoked=args.include_revoked)

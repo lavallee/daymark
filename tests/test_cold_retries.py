@@ -304,3 +304,86 @@ def test_concurrent_prepare_and_grant_commit_once(tmp_path):
     with closing(Store(path)) as db:
         assert len(desk(db).grants()) == 1
         assert len(db.list("default", kind="task")) == 3
+
+
+def test_grant_retry_at_the_cli_cannot_restore_revoked_authority(tmp_path, capsys):
+    import json
+
+    from daymark.cli import main
+
+    path = tmp_path / "grants.db"
+    with closing(Store(path)) as store:
+        desk(store, "lead").actor_add("Lead", id="lead", type="person")
+
+    def run(args):
+        assert main(["--db", str(path), "--as", "lead", "grant", *args, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    add = ["add", "--scope", "bank.obviate", "--for", "worker", "--op", "issue"]
+    issued = run(add)
+    revoke = ["revoke", issued["id"], "--op", "withdraw"]
+    revoked = run(revoke)
+    assert run(add) == issued and run(revoke) == revoked
+    assert run(["list"]) == []
+
+
+def test_relative_grant_expiry_is_resolved_only_on_first_submission():
+    with closing(Store(":memory:")) as store:
+        early = Tasks(store, actor="lead", now=NOW, timezone="UTC")
+        late = Tasks(store, actor="lead", now=NOW + timedelta(days=5), timezone="UTC")
+        saved = early.grant_add("review", grantee="worker", expires_at="tomorrow", op="trial")
+        assert late.grant_add("review", grantee="worker", expires_at="tomorrow", op="trial") == saved
+        assert late.grants() == []
+        with pytest.raises(DomainError) as changed:
+            late.grant_add("review", grantee="worker", expires_at="fri", op="trial")
+        assert changed.value.code == "conflict"
+
+
+@pytest.mark.parametrize("target,extra", [([], {}), ("day", {"assignee": True}), ("day", {"assignee": []}),
+                                          ("day", {"delegate": 0}), ("day", {"delegate": " "})])
+def test_malformed_preparation_target_or_assignment_never_creates_a_proposal(target, extra):
+    with closing(Store(":memory:")) as store:
+        t = anchor(store)
+        before = store.head("default")
+        with pytest.raises(DomainError) as error:
+            t.prepare(target, [{"title": "Proofread", "lead_days": 2, **extra}])
+        assert error.value.code == "invalid"
+        assert store.head("default") == before
+
+
+def test_direct_obviation_retry_can_target_a_reopened_proposal():
+    with closing(Store(":memory:")) as store:
+        lead = desk(store, "lead")
+        worker = desk(store)
+        lead.actor_add("Lead", id="lead", type="person")
+        worker.add("Check one", id="old")
+        proposal = worker.obviate("old", by="source:1", evidence="Already covered")["proposal"]
+        lead.accept(proposal["id"])
+        lead.reopen(proposal["id"])
+        lead.grant_add("bank.obviate", grantee="worker")
+        args = {"by": "source:2", "evidence": "A second check", "op": "close"}
+        saved = worker.obviate(proposal["id"], **args)
+        assert worker.obviate(proposal["id"], **args) == saved
+
+
+def test_scoped_question_recovers_the_original_route_after_grant_changes():
+    with closing(Store(":memory:")) as db:
+        lead, worker = desk(db, "lead"), desk(db)
+        worker.add("Share the result", id="check")
+        grant = lead.grant_add("review", grantee="worker")
+        request = {"to": "lead", "kind": "approve", "grant_scope": "review", "op": "first"}
+        original = worker.ask("check", "Ready?", **request)
+        assert original["auto_approved_by"] == grant["id"]
+        lead.grant_revoke(grant["id"])
+        before = db.head("default")
+        assert worker.ask("check", "Ready?", **request) == original
+        for change in ({"to": "desk"}, {"grant_scope": "other"}, {"kind": "review"}):
+            with pytest.raises(DomainError):
+                worker.ask("check", "Ready?", **{**request, **change})
+        assert not lead.grants() and db.head("default") == before
+        pending = {**request, "op": "second"}
+        waiting = worker.ask("check", "Ready?", **pending)
+        assert "auto_approved_by" not in waiting
+        lead.grant_add("review", grantee="worker")
+        assert worker.ask("check", "Ready?", **pending) == waiting
+        assert lead.inbox()["to_answer"][0]["id"] == "check"

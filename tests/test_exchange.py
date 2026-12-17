@@ -422,3 +422,63 @@ def test_cli_rejects_multiple_pins(flag):
     with pytest.raises(SystemExit) as exc:
         parser().parse_args(args)
     assert exc.value.code != 0
+
+
+@pytest.mark.parametrize("missing", ["batch", "member", "note", "release-result", "action", "actor"])
+def test_incomplete_import_never_recreates_a_receipt_from_fragments(team, missing):
+    worker, guard = team
+    event = returned(worker.offer("tiles", **guard))
+    worker.receive("tiles", event, runner=RUNNER, **guard)
+    snapshot = worker.engine.export(worker.workspace)
+    batch = next(o for o in snapshot["operations"]
+                 if o["operation_id"].startswith("return-") and ":" not in o["operation_id"])
+    if missing == "batch":
+        snapshot["operations"].remove(batch)
+    elif missing == "member":
+        key = batch["operation_id"] + ":0:note"
+        snapshot["operations"] = [o for o in snapshot["operations"] if o["operation_id"] != key]
+    elif missing == "note":
+        del snapshot["events"][-3]
+    elif missing == "release-result":
+        batch["result"]["results"][1]["result"] = {"id": "tiles"}
+    elif missing == "action":
+        snapshot["events"][-2]["action"] = "update"
+    elif missing == "actor":
+        snapshot["events"][-3]["actor"] = "another"
+    with closing(Store(":memory:")) as store:
+        store.import_snapshot(worker.workspace, snapshot, operation_id="restore", expected_version=0)
+        reader = Tasks(store, worker.workspace, actor="worker")
+        before = store.export(worker.workspace)
+        assert not reader.show("tiles")["receipt_verified"]
+        event["data"]["x-optional"] = "different"
+        with pytest.raises(DomainError) as conflict:
+            reader.receive("tiles", event, runner=RUNNER, **guard)
+        assert conflict.value.code == "conflict"
+        assert store.export(worker.workspace) == before
+
+
+def test_matching_operation_names_do_not_substitute_for_a_real_claim_and_release(team):
+    from daymark import exchange
+
+    worker, guard = team
+    event = returned(worker.offer("tiles", **guard))
+    saved = worker.receive("tiles", event, runner=RUNNER, **guard)
+    _, _, base = exchange.returned(event, origin=ORIGIN, runner=RUNNER)
+    with closing(Store(":memory:")) as empty:
+        other = Tasks(empty, worker.workspace, actor="worker")
+        other.goal("Check totals", id="goal")
+        other.condition("The cases hold", goal="goal", id="cases")
+        other.add("Check tiles", id="tiles", move="agent", advances=["cases"])
+        operations = []
+        for i, (label, payload) in enumerate([
+            ("note", {"priority": 1}), ("release", {"priority": 2}),
+            ("update", {"metadata": saved["metadata"], "next_move": "answer"}),
+        ]):
+            operations.append({
+                "action": "update", "operation_id": f"{base}:{i}:{label}",
+                "expected_version": i + 1, "payload": {"id": "tiles", **payload},
+            })
+        result = empty.batch(worker.workspace, operations, actor="worker", atomic=True, request_id=base)
+        assert result["committed"]
+        assert not other.show("tiles")["receipt_verified"]
+        assert not other.guide("goal")["paths"][0]["receipt_verified"]

@@ -1714,7 +1714,8 @@ Commands (add --json to any for structured output)
   daymark note ID "text" [--if-version N]   progress or context for the next session
   daymark handoff [PROJECT] [--for WHO] [--since CURSOR] [--scope NAME]   steering/handoff read: changed instructions before routine work, unanswered items, seen vs answered (strategy: handoff-first)
   daymark ask ID "question" --to WHO [--kind decide|approve|do|credential|review|set|session|fyi] [--grant-scope S]
-  daymark grant add --scope S [--for WHO] / grant list / grant revoke ID
+  daymark grant add --scope S [--for WHO] [--op KEY] / grant list / grant revoke ID [--op KEY]
+    Retry the same change with its original key. Read grant list for current authority.
   daymark prepare ANCHOR_ID --step "Title:Nd"   backward-dated preparation proposals
   daymark overlay set ID [--plan D] [--focus N] / overlay list / overlay clear ID
   daymark project share P --actor WHO --role owner|editor|viewer / sync pull|push

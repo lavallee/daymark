@@ -3419,6 +3419,16 @@ class Store:
                 invalid("Forget requires a remembered fact; use a memory ID")
             return {"before": json.loads(row[0]) if row[0] else None, "result": result}
 
+    def has_operation_traces(self, workspace, id, keys):
+        """Check receipts and events separately when a restore may be incomplete."""
+        with self._lock:
+            if any(self.receipt(workspace, key) is not None for key in keys):
+                return True
+            return any(row[0] in keys for row in self.db.execute(
+                "SELECT operation_id FROM daymark_events WHERE workspace=? AND entity_id=?",
+                (workspace, id),
+            ))
+
     def receipt(self, workspace, operation_id):
         """The stored result of a completed operation ID, or None."""
         with self._lock:

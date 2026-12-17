@@ -44,7 +44,8 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
   distinguishes an observation recorded on this task from a copied or
   edited projection. A retry of `receive` uses the original event and pins.
 - Guard preparation and obviation retries and preserve revocation when
-  an embedded caller retries a standing grant with the same operation ID.
+  a caller retries a standing grant with the same operation ID in Python or the CLI.
+  A keyed local question retains its original route after grant changes.
 
 ### Before upgrading
 

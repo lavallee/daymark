@@ -355,3 +355,16 @@ def test_remote_inbox_and_answer_use_credential_workspace():
             assert key.startswith("q:lab:")
             result = remote.answer("work-0-0", choice=3, question_key=key, op="review")
             assert remote.answer("work-0-0", choice=3, question_key=key, op="review") == result
+
+
+def test_large_team_guide_obeys_the_connection_variable_limit():
+    import sqlite3
+
+    with closing(Store(":memory:")) as store:
+        lead = seed(store, 1)
+        for n in range(1, 31):
+            lead.condition(f"Case {n}", goal="proof", id=f"extra-{n}")
+        store.db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 32)
+        assert len(lead.explore("proof")["conditions"]) == 31
+        assert len(lead.guide("proof")["conditions"]) == 31
+        assert lead.swarm("proof")["pick"]

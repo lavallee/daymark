@@ -222,7 +222,9 @@ run can still receive evidence from an unchanged live reservation.
 
 On a returned path, `guide` and `show` expose `receipt_verified`. True means
 the projected observation matches the batch recorded for that task and
-its local history. It says nothing about sender authentication, the
+its local history, including the original assignment and all three actions
+with matching receipts. An incomplete restore can require reconciliation.
+It says nothing about sender authentication, the
 artifact's correctness or anyone's judgment. Treat missing or false values
 as unverified. Imported text cannot issue mentions through the generated
 note. The original report and direct review keep the exact strings.
