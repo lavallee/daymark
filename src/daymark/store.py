@@ -1646,8 +1646,8 @@ class Store:
         raise DomainError(
             "forbidden",
             "Only a registered person may create or change a person, or give an actor a person's name",
-            ["Agent and service actors register freely; a person registers other people.",
-             "With no active person, a local caller may register the first or restore an archived one."],
+            ['Register an agent or service with: daymark register "NAME" (or daymark actor add "NAME" --type agent).',
+             "A person registers other people; with no active person, a local caller may register the first or restore an archived one."],
         )
 
     def _require_obviation_link(self, workspace, by):

@@ -715,6 +715,177 @@ class Tasks:
             op=op,
         )
 
+    @staticmethod
+    def _actor_slug(name):
+        slug = re.sub(r"[^a-z0-9_-]+", "-", name.strip().lower()).strip("-_")
+        return slug[:64] or None
+
+    def _find_actor_for_register(self, target_id, name):
+        if target_id:
+            try:
+                return self.engine.get(*self._ws, target_id)
+            except Exception as exc:
+                if getattr(exc, "code", None) != "not_found" and getattr(exc, "status_code", None) != 404:
+                    raise
+        from .search import fold_text
+
+        wanted = fold_text(name.strip())
+        matches = [
+            item
+            for item in self.engine.list(*self._ws, kind="actor", include_archived=True)
+            if fold_text(item["id"]) == wanted
+            or fold_text(item["title"].strip()) == wanted
+            or any(fold_text(a.strip()) == wanted for a in (item.get("aliases") or ()))
+            or (item.get("messaging_principal") and fold_text(item["messaging_principal"].strip()) == wanted)
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    def _reconcile_registered_actor(self, existing, *, type, aliases, explicit_principal, op):
+        if existing["kind"] != "actor":
+            raise DomainError(
+                "conflict",
+                f"ID '{existing['id']}' is already used by a {existing['kind']}",
+                ["Pass --id to choose a different actor ID."],
+            )
+        if existing.get("actor_type") == "person":
+            raise DomainError(
+                "forbidden",
+                "Only a registered person may create or change a person, or give an actor a person's name",
+                ['Choose a different name or ID for this agent, or use daymark actor add "Name" --type person as a registered person.'],
+            )
+        if existing.get("archived"):
+            raise DomainError(
+                "conflict",
+                f"Actor '{existing['id']}' is archived",
+                [f"Restore it with: daymark unarchive {existing['id']}"],
+            )
+        if existing.get("actor_type") != type:
+            raise DomainError(
+                "conflict",
+                f"Actor '{existing['id']}' is already registered as {existing.get('actor_type')}",
+                [f"Change its type with: daymark actor identify {existing['id']} --type {type}"],
+            )
+        current_aliases = list(existing.get("aliases") or ())
+        seen = {a.casefold() for a in current_aliases}
+        extra = [a for a in aliases if a.casefold() not in seen]
+        need_principal = explicit_principal is not None and explicit_principal != existing.get("messaging_principal")
+        if not extra and not need_principal:
+            return existing
+        return self.actor_identify(
+            existing["id"],
+            aliases=(current_aliases + extra) if extra else None,
+            principal=explicit_principal if need_principal else None,
+            op=op,
+        )
+
+    def register(
+        self,
+        name=None,
+        *,
+        type="agent",
+        id=None,
+        aliases=None,
+        principal=None,
+        description=None,
+        op=None,
+    ):
+        """Idempotently register an agent or service actor in this workspace.
+
+        Defaults ``type`` to ``agent``, derives a slug ``id`` and ``principal`` from
+        ``name`` (or the caller's ``--as`` / ``DAYMARK_ACTOR`` identity), and returns
+        the existing actor if already registered.
+        """
+        if type not in {"agent", "service"}:
+            raise DomainError(
+                "invalid",
+                "register is for agents and services; register people with actor add",
+                ['Register an agent: daymark register "NAME" (or a person: daymark actor add "NAME" --type person).'],
+            )
+        explicit_id = None
+        if id is not None:
+            if not isinstance(id, str) or not id.strip():
+                raise DomainError("invalid", "Actor ID must not be blank")
+            explicit_id = id.strip()
+        if name is None:
+            me = self._me()
+            if explicit_id:
+                resolved_name = explicit_id
+            elif me and me != "agent":
+                resolved_name = me
+            else:
+                raise DomainError(
+                    "invalid",
+                    "Name the agent to register",
+                    ['Run: daymark register "NAME" (or pass --as NAME / set DAYMARK_ACTOR).'],
+                )
+        else:
+            if not isinstance(name, str) or not name.strip():
+                raise DomainError("invalid", "An actor needs a display name")
+            resolved_name = name.strip()
+
+        target_id = explicit_id or self._actor_slug(resolved_name)
+        explicit_principal = None
+        if principal is not None:
+            if not isinstance(principal, str) or not principal.strip():
+                raise DomainError("invalid", "Messaging principal must not be blank")
+            explicit_principal = principal.strip()
+        resolved_principal = explicit_principal or target_id
+
+        clean_aliases = []
+        if aliases:
+            seen = set()
+            for raw in aliases:
+                if not isinstance(raw, str) or not raw.strip():
+                    raise DomainError("invalid", "each alias is 1 to 100 non-blank characters")
+                cleaned = raw.strip()
+                key = cleaned.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    clean_aliases.append(cleaned)
+
+        if op is not None:
+            try:
+                return self.actor_add(
+                    resolved_name,
+                    type=type,
+                    id=target_id,
+                    aliases=clean_aliases,
+                    principal=resolved_principal,
+                    description=description,
+                    op=op,
+                )
+            except Exception as exc:
+                if getattr(exc, "code", None) != "conflict" or "Entity exists" not in str(exc):
+                    raise
+                existing = self._find_actor_for_register(target_id, resolved_name)
+                if existing is None:
+                    raise
+                return self._reconcile_registered_actor(
+                    existing,
+                    type=type,
+                    aliases=clean_aliases,
+                    explicit_principal=explicit_principal,
+                    op=op,
+                )
+
+        existing = self._find_actor_for_register(target_id, resolved_name)
+        if existing is not None:
+            return self._reconcile_registered_actor(
+                existing,
+                type=type,
+                aliases=clean_aliases,
+                explicit_principal=explicit_principal,
+                op=None,
+            )
+        return self.actor_add(
+            resolved_name,
+            type=type,
+            id=target_id,
+            aliases=clean_aliases,
+            principal=resolved_principal,
+            description=description,
+        )
+
     def actor_identify(
         self, id, *, type=None, name=None, aliases=None, principal=None, op=None, expected_version=None
     ):

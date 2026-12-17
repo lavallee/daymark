@@ -60,7 +60,7 @@ class Directory:
         raise DomainError(
             "invalid",
             "No person or actor in this workspace has that ID or name",
-            ['Add them first: daymark actor add "NAME" --type person (or --kind person)'],
+            ['Register an agent: daymark register "NAME" (or a person: daymark actor add "NAME" --type person)'],
         )
 
     def names(self, name):

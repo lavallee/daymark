@@ -4,6 +4,11 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+## [0.15.1] — 2026-12-17
+
+- Added `register` (`Tasks.register`, `daymark register [NAME]`, and MCP `daymark_act` `action="register"` plus `daymark_view` `view="actors"`) so agents and services can register idempotently with sensible defaults (`type="agent"`, slug ID, matching messaging principal, and `--as`/`DAYMARK_ACTOR` fallback when `NAME` is omitted).
+- Fixed unknown-actor and person-authority error hints to point agents to `daymark register "NAME"` instead of `actor add --type person`.
+
 ## [0.15.0] — 2026-12-17
 
 ### Coordination for shared outcomes

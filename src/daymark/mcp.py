@@ -50,7 +50,7 @@ _ACTIONS = [
     "done", "skip", "cancel", "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim",
     "release", "take", "join", "receive", "note", "wait", "resume", "defer", "block", "unblock", "forget",
     "focus", "unfocus", "move", "condition", "link", "path", "report", "assess", "use_profile", "restore_profile", "remind",
-    "ask", "answer", "followup", "seen", "park", "intake", "triage", "bank", "bank_keep", "obviate",
+    "ask", "answer", "followup", "seen", "park", "intake", "triage", "bank", "bank_keep", "obviate", "register",
 ]  # fmt: skip
 
 TOOLS = [
@@ -93,6 +93,7 @@ TOOLS = [
                         "triage",
                         "goals",
                         "goal",
+                        "actors",
                     ],
                 },
                 "mode": {"type": "string", "enum": ["list", "due", "pick"]},
@@ -279,6 +280,7 @@ _VIEW_ARGS = {
     "triage": {"project", "scope"},
     "projects": {"scope"},
     "goal": {"id"},
+    "actors": {"kind", "archived"},
 }
 _ACT_ARGS = {
     "accept": {"expected_version", "review_token"},
@@ -317,6 +319,7 @@ _ACT_ARGS = {
     "bank": {"recheck_after", "about", "text", "expected_version"},
     "bank_keep": {"recheck_after", "text", "expected_version"},
     "obviate": {"by", "evidence"},
+    "register": {"id", "text", "set", "by"},
 }
 
 
@@ -383,7 +386,7 @@ def _validate_arguments(name, args):
         if verb == "use_profile":
             if not any(args.get(key) for key in ("id", "set", "drop")):
                 raise DomainError("invalid", "use_profile requires a name in id, set or drop")
-        elif verb not in {"take", "seen", "intake"}:
+        elif verb not in {"take", "seen", "intake", "register"}:
             if "id" not in args:
                 raise DomainError("invalid", "missing argument id")
             allowed.add("id")
@@ -479,6 +482,14 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
                 or render.EMPTY_TAKE
             )
         action, id, op = args.get("action"), args.get("id"), args.get("op")
+        if action == "register":
+            return tasks.register(
+                args.get("text"),
+                id=args.get("id"),
+                aliases=args.get("set"),
+                principal=args.get("by"),
+                op=op,
+            )
         if action == "intake":
             return tasks.intake(
                 args["text"], args["project"], bank=args.get("disposition") == "bank",

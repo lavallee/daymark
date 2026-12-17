@@ -5,7 +5,7 @@ description: Coordinate people and agents on shared outcomes, competing paths an
 
 # Daymark
 
-This guide accompanies Daymark `0.15.0`. Check `daymark --version` when
+This guide accompanies Daymark `0.15.1`. Check `daymark --version` when
 an editor uses a different executable. The tagged 0.5.0 release has its
 own [agent guide](https://github.com/lavallee/daymark/blob/v0.5.0/docs/agents.md).
 
@@ -300,6 +300,12 @@ In MCP, pass `forecast=skip` or `forecast=done` to `daymark_view` with
   --next-nudge D` and `daymark nudge ID [--next D]` track waiting-for nudges.
   `daymark done ID --actual-minutes N` records actual effort. `daymark day [DATE]
   [--capacity MIN] [--task ID]` manages a daily capacity and plan record.
+- `daymark register [NAME] [--type agent|service] [--id ID] [--alias A] [--principal P]`
+  is the simplest way for an agent to register itself: it defaults to `--type agent`,
+  uses `--as` / `DAYMARK_ACTOR` when `NAME` is omitted, derives a slug ID and
+  messaging principal, and is idempotent (returning the existing actor if already
+  registered). In MCP, use `daymark_act` `{"action":"register","text":"Name"}` and
+  `daymark_view` `{"view":"actors"}`.
 - `daymark actor add "Name" [--type person|agent|service] [--alias A] [--principal P]`
   and `daymark actor list` manage the workspace actor directory. `daymark actor
   identify ID [--type T] [--name N] [--alias A] [--principal P]` is the only way

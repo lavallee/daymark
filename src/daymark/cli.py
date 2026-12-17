@@ -54,7 +54,7 @@ SIMPLE = {
     "reopen", "archive", "unarchive", "undo", "accept", "dismiss", "claim", "take", "join", "swarm", "offer", "receive", "release", "note", "wait",
     "ask", "answer", "watch", "followup", "inbox", "digest", "seen",
     "resume", "defer", "block", "unblock", "remind", "find", "remember", "forget", "mcp",
-    "focus", "unfocus", "project", "projects", "actor", "park", "nudge", "day", "grant", "prepare", "ritual", "overlay", "sync", "plan", "move", "changes", "goal", "goals",
+    "focus", "unfocus", "project", "projects", "actor", "register", "park", "nudge", "day", "grant", "prepare", "ritual", "overlay", "sync", "plan", "move", "changes", "goal", "goals",
     "intake", "triage", "roadmap", "handoff", "bank", "obviate",
     "tree", "advise", "profile", "strategies", "condition", "assess", "explore", "guide", "path", "report", "link",
 }  # fmt: skip
@@ -574,6 +574,14 @@ def _simple_commands(sub) -> None:
     )
     actor_list.add_argument("--type", choices=["person", "agent", "service"])
     actor_list.add_argument("--archived", action="store_true", help="Include archived actors")
+
+    register_cmd = add("register", "Register an agent or service (idempotent; defaults to --as)", writes=True)
+    register_cmd.add_argument("name", nargs="?", help="Display name (defaults to --as / DAYMARK_ACTOR)")
+    register_cmd.add_argument("--type", choices=["agent", "service"], default="agent")
+    register_cmd.add_argument("--id", help="Choose the ID instead of a slug from the name")
+    register_cmd.add_argument("--alias", action="append", dest="aliases", metavar="NAME", help="Alias (repeatable)")
+    register_cmd.add_argument("--principal", metavar="NAME", help="Messaging principal (defaults to the ID)")
+    register_cmd.add_argument("--description", help="Optional note about this agent")
     projects = add("projects", "Projects with their roll-ups and health")
     _scope_filter(projects, "Projects belonging to this scope, including all their members in counts")
     plan = add("plan", "One project: by stage, in its order, with roll-ups and health")
@@ -1405,6 +1413,11 @@ def _simple(args, engine) -> int:
             include_closed=args.include_closed,
         )
         out(data, render.handoff_text(data))
+    elif name == "register":
+        entity(tasks.register(
+            args.name, type=args.type, id=args.id, aliases=args.aliases,
+            principal=args.principal, description=args.description, op=op,
+        ))
     elif name == "actor":
         if args.action == "add":
             entity(tasks.actor_add(

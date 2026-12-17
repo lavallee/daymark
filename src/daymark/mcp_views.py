@@ -298,4 +298,10 @@ def read_view(tasks, args, *, read_only=False):
         data = tasks.explore(args.get("id"), scope=args.get("scope"))
         return StructuredView(data) if structured else render.explore_text(data)
 
+    if view == "actors":
+        items = tasks.actors(type=args.get("kind"), archived=bool(args.get("archived")))
+        if structured:
+            return StructuredView({"items": [render.compact(x) for x in items]})
+        return render.actors_text(items)
+
     raise DomainError("invalid", "Unknown view")

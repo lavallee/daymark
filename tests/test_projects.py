@@ -418,7 +418,7 @@ def test_assigning_by_name_finds_the_person_and_never_invents_one(tasks):
     made = tasks.add("Three", project="site", assignee=" GRACE ")
     assert made["assignee_id"] == "grace"
     error = code("invalid", tasks.add, "Four", assignee="Linus")
-    assert "--kind person" in error.details[0]
+    assert "daymark register" in error.details[0] and "--type person" in error.details[0]
     assert len(tasks.engine.list("w", kind="person")) == 1
     tasks.add("Grace", kind="person", id="grace2")
     assert code("invalid", tasks.add, "Five", assignee="Grace").details == ["grace", "grace2"]

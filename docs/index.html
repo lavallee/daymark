@@ -383,7 +383,7 @@
       <a class="adm-brand" href="#top">
         <img src="lyra-forge-favicon.svg" alt="" width="28" height="28">
         <span class="adm-brand-name">daymark</span>
-        <span class="adm-ver">v0.15.0</span>
+        <span class="adm-ver">v0.15.1</span>
       </a>
       <div class="adm-nav-links">
         <a href="#handoff">Handoff</a>
@@ -391,7 +391,7 @@
         <a href="#walkthrough">Walkthrough</a>
         <a href="vs-beads-and-linear.html">Compare</a>
         <a href="#start">Quickstart</a>
-        <a href="https://github.com/lavallee/daymark/blob/v0.15.0/docs/mcp.md">MCP</a>
+        <a href="https://github.com/lavallee/daymark/blob/v0.15.1/docs/mcp.md">MCP</a>
         <a href="llms.txt">llms.txt</a>
         <a href="https://github.com/lavallee/daymark">GitHub</a>
         <button type="button" class="adm-theme-btn" id="theme-toggle" aria-label="Toggle color theme">Dark</button>
@@ -412,11 +412,11 @@
 
       <div class="adm-cta-row">
         <div class="adm-cmdbar">
-          <code id="hero-install-cmd"><span class="adm-prompt">$ </span>uv tool install "git+https://github.com/lavallee/daymark.git@v0.15.0" &amp;&amp; daymark ready --json</code>
+          <code id="hero-install-cmd"><span class="adm-prompt">$ </span>uv tool install "git+https://github.com/lavallee/daymark.git@v0.15.1" &amp;&amp; daymark ready --json</code>
           <button type="button" class="adm-copy-btn" id="copy-hero-btn">Copy</button>
         </div>
         <a class="adm-btn-primary" href="https://github.com/lavallee/daymark">View on GitHub</a>
-        <a class="adm-btn-ghost" href="https://github.com/lavallee/daymark/blob/v0.15.0/docs/agents.md">Agent Guide</a>
+        <a class="adm-btn-ghost" href="https://github.com/lavallee/daymark/blob/v0.15.1/docs/agents.md">Agent Guide</a>
         <a class="adm-btn-ghost" href="#paths">Explore a proof</a>
       </div>
 
@@ -424,7 +424,7 @@
         <div class="adm-panel-bar dm-panel-head">
           <div class="dm-panel-title-wrap">
             <h2 class="dm-panel-title" id="handoff-title">Interactive 2-Agent + Human Unlock Handoff</h2>
-            <a class="dm-panel-src" href="https://github.com/lavallee/daymark/blob/v0.15.0/examples/agent-handoff.sh">examples/agent-handoff.sh</a>
+            <a class="dm-panel-src" href="https://github.com/lavallee/daymark/blob/v0.15.1/examples/agent-handoff.sh">examples/agent-handoff.sh</a>
           </div>
           <div class="dm-panel-controls">
             <div class="dm-view-toggle" role="group" aria-label="Output format">
@@ -670,14 +670,14 @@ approve  Approve invitation  [move:person; after draft]</code></pre></details>
         </table>
       </div>
       <div class="adm-source">
-        <strong>Go deeper:</strong> Read the <a href="vs-beads-and-linear.html">Daymark vs. Beads vs. Linear vs. Todoist vs. <code>TODO.md</code> architecture comparison</a>, the full <a href="https://github.com/lavallee/daymark/blob/v0.15.0/docs/comparison.md">product comparison</a>, or run <a href="https://github.com/lavallee/daymark/blob/v0.15.0/examples/agent-handoff.sh"><code>examples/agent-handoff.sh</code></a> locally.
+        <strong>Go deeper:</strong> Read the <a href="vs-beads-and-linear.html">Daymark vs. Beads vs. Linear vs. Todoist vs. <code>TODO.md</code> architecture comparison</a>, the full <a href="https://github.com/lavallee/daymark/blob/v0.15.1/docs/comparison.md">product comparison</a>, or run <a href="https://github.com/lavallee/daymark/blob/v0.15.1/examples/agent-handoff.sh"><code>examples/agent-handoff.sh</code></a> locally.
       </div>
     </section>
 
     <section class="adm-section" id="start" aria-labelledby="start-title">
       <h2 id="start-title">Try it in an empty folder</h2>
       <p class="adm-section-lead">Install the CLI with <code>uv</code> and Python 3.11 or newer. The example stores its tasks in a SQLite file in the current folder.</p>
-      <pre><code>uv tool install "git+https://github.com/lavallee/daymark.git@v0.15.0"
+      <pre><code>uv tool install "git+https://github.com/lavallee/daymark.git@v0.15.1"
 daymark init --here
 daymark add "Draft invitation" --id draft --plan tomorrow --move agent
 daymark add "Approve invitation" --id approve --after draft --move person
@@ -724,7 +724,7 @@ daymark --as planner onboard --mcp-config codex</code></pre>
         </li>
         <li class="adm-row" id="status">
           <h3>Status</h3>
-          <p>The install example, proof, handoff demo and afternoon walkthrough use Daymark v0.15.0. Each local database is independent. To share one workspace across machines, connect to the same authenticated service. Read the <a href="https://github.com/lavallee/daymark/blob/main/README.md">quickstart</a>, <a href="https://github.com/lavallee/daymark/blob/main/CHANGELOG.md">changelog</a>, <a href="https://github.com/lavallee/daymark/blob/main/docs/decisions.md">decisions</a>, and <a href="https://github.com/lavallee/daymark/blob/main/SECURITY.md">security policy</a> before integrating.</p>
+          <p>The install example, proof, handoff demo and afternoon walkthrough use Daymark v0.15.1. Each local database is independent. To share one workspace across machines, connect to the same authenticated service. Read the <a href="https://github.com/lavallee/daymark/blob/main/README.md">quickstart</a>, <a href="https://github.com/lavallee/daymark/blob/main/CHANGELOG.md">changelog</a>, <a href="https://github.com/lavallee/daymark/blob/main/docs/decisions.md">decisions</a>, and <a href="https://github.com/lavallee/daymark/blob/main/SECURITY.md">security policy</a> before integrating.</p>
         </li>
       </ul>
     </section>
@@ -753,7 +753,7 @@ daymark --as planner onboard --mcp-config codex</code></pre>
       </ul>
     </div>
     <div class="adm-footer-meta">
-      <span>Daymark v0.15.0 · <a href="https://github.com/lavallee/daymark/blob/main/LICENSE">MIT License</a></span>
+      <span>Daymark v0.15.1 · <a href="https://github.com/lavallee/daymark/blob/main/LICENSE">MIT License</a></span>
       <span>
         <a href="https://lyra-forge.com">lyra-forge.com</a> ·
         <a href="https://lavallee.github.io">lavallee.github.io</a> ·
@@ -766,7 +766,7 @@ daymark --as planner onboard --mcp-config codex</code></pre>
 
 <script>
 (function () {
-  var HERO_CMD = 'uv tool install "git+https://github.com/lavallee/daymark.git@v0.15.0"\ndaymark ready --json';
+  var HERO_CMD = 'uv tool install "git+https://github.com/lavallee/daymark.git@v0.15.1"\ndaymark ready --json';
 
   var STEPS = [
     {
