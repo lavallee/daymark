@@ -387,3 +387,35 @@ def test_scoped_question_recovers_the_original_route_after_grant_changes():
         lead.grant_add("review", grantee="worker")
         assert worker.ask("check", "Ready?", **pending) == waiting
         assert lead.inbox()["to_answer"][0]["id"] == "check"
+
+
+def test_optional_empty_legacy_preparation_assignment():
+    with closing(Store(":memory:")) as db:
+        t = anchor(db)
+        first = t.propose(
+            "Gather supplies", plan="2030-06-23", project="release", milestone="day", assignee=None,
+            description="Preparation (5d before day: Launch)",
+            source="daymark:prepare:day:1", op="legacy:1",
+        )
+        before = db.export("default")
+        request = [{"title": "Gather supplies", "lead_days": 5, "assignee": None}]
+        assert t.prepare("day", request, op="legacy") == [first]
+        assert db.export("default") == before
+
+
+@pytest.mark.parametrize("authorized", [False, True])
+def test_alias_change_preserves_keyed_local_question_route(authorized):
+    with closing(Store(":memory:")) as db:
+        t = desk(db)
+        t.actor_add("First", id="one", aliases=["reviewer"], type="agent")
+        t.add("Check", id="check")
+        if authorized:
+            t.grant_add("share", grantee="worker")
+        args = {"to": "reviewer", "grant_scope": "share", "op": "ask"}
+        original = t.ask("check", "Ready?", **args)
+        t.actor_identify("one", aliases=[])
+        t.actor_add("Second", id="two", aliases=["reviewer"], type="agent")
+        before = db.head("default")
+        assert t.ask("check", "Ready?", **args) == original
+        assert not t.inbox("two")["to_answer"]
+        assert db.head("default") == before

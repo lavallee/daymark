@@ -1260,7 +1260,7 @@ class Tasks:
                 # Only the batch digest binds the complete event, including
                 # ignored extension fields. Never recreate it from fragments.
                 parts = [f"{base}:{i}:{action}" for i, action in enumerate(("note", "release", "update"))]
-                intact = not self.engine.has_operation_traces(self.workspace, id, parts)
+                intact = not self.engine.has_operation_traces(self.workspace, [base, *parts])
             if not intact:
                 raise DomainError("conflict", "Incomplete return history. Reconcile the original receipt.")
             return self._sequence(id, base, request, build, replay=True)
@@ -1488,6 +1488,7 @@ class Tasks:
         )
         # Absorb registered actor aliases (e.g. coordination-lead -> coordination) while
         # keeping free-text names working when no directory entry exists.
+        requested_to = to
         canonical_to, _names, actor_entity = self._actor_names(to)
         if actor_entity and actor_entity["kind"] == "actor":
             to = canonical_to
@@ -1535,7 +1536,7 @@ class Tasks:
             # retry recovers the original answer, never today's authority.
             if op is not None:
                 return self.engine._grant_operation(
-                    self.workspace, "grant-ask:", base, {"actor": asker, **request}, route,
+                    self.workspace, "grant-ask:", base, {**request, "actor": asker, "to": requested_to}, route,
                 )
             with self.engine.write_snapshot():
                 return route()
@@ -1810,7 +1811,7 @@ class Tasks:
             if not isinstance(title, str) or not title.strip() or type(lead_days) is not int or not 0 <= lead_days <= 3650:
                 raise DomainError("invalid", "Each step needs a title and lead_days between 0 and 3650")
             for name in ("assignee", "delegate"):
-                if name in extra:
+                if extra.get(name) is not None:
                     paths.identity(extra[name], name)
             prefix = f"Preparation ({lead_days}d before {anchor_id}: "
             if prior:

@@ -482,3 +482,25 @@ def test_matching_operation_names_do_not_substitute_for_a_real_claim_and_release
         assert result["committed"]
         assert not other.show("tiles")["receipt_verified"]
         assert not other.guide("goal")["paths"][0]["receipt_verified"]
+
+
+def test_orphaned_events_keep_the_key_reserved_across_the_entire_workspace(team):
+    worker, guard = team
+    original = returned(worker.offer("tiles", **guard))
+    worker.receive("tiles", original, runner=RUNNER, **guard)
+    snapshot = worker.engine.export(worker.workspace)
+    snapshot["operations"] = [row for row in snapshot["operations"]
+                              if not row["operation_id"].startswith("return-")]
+    with closing(Store(":memory:")) as store:
+        store.import_snapshot(worker.workspace, snapshot, operation_id="restore", expected_version=0)
+        t = Tasks(store, worker.workspace, actor="worker")
+        t.path("cases", "A different check", **TERMS, reviewer="reviewer", id="other")
+        t.accept("other")
+        later = {"origin": ORIGIN, "expected_version": t.claim("other")["version"]}
+        duplicate = returned(t.offer("other", **later), summary="Different work")
+        assert duplicate["id"] == original["id"]
+        before = store.export(worker.workspace)
+        with pytest.raises(DomainError) as error:
+            t.receive("other", duplicate, runner=RUNNER, **later)
+        assert error.value.code == "conflict"
+        assert store.export(worker.workspace) == before
