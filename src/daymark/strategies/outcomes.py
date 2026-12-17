@@ -47,6 +47,8 @@ def _path_action(task, viewer, deciders):
     if not task["ready"]:
         return "wait", owner, "The start or next occurrence has not arrived."
     if report:
+        if report.get("withdrawn_by"):
+            return "revisit", owner, "The prior report was withdrawn. Review the test before starting another round."
         answer = report.get("answer")
         if not answer:
             return "revisit", None, "The report has no matching review. Check its thread."
@@ -124,6 +126,7 @@ def _moves(snapshot, actor, names, deciders):
             signals = {
                 ((t["path"] or {}).get("report") or {}).get("signal")
                 for t in paths if t["id"] in fresh or t["status"] in ("open", "waiting", "completed")
+                if not ((t["path"] or {}).get("report") or {}).get("withdrawn_by")
             }
             if {"supports", "against"} <= signals and (active or fresh):
                 offer("reconcile", "Reports disagree. Compare the references and choose a test that distinguishes them.", c)

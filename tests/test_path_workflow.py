@@ -63,10 +63,11 @@ def test_cli_and_mcp_participants_follow_a_changed_result(tmp_path, capsys):
         cond = act(worker, "condition", id="goal", text="The base case is sound", op="condition")["id"]
         first = run("worker", "path", cond, "Try induction", "--id", "induct", "--test", BRIEF["test"],
                     "--stop", BRIEF["stop"], "--reviewer", "reader", "--op", "one",
-                    "--source", "local:discussion:17")
+                    "--source", "local:discussion:17", "--if-condition-version", "1")
         assert first["status"] == "proposed"
         second = act(worker, "path", id=cond, text="Try enumeration", test="Enumerate the first cases",
-                     stop="First mismatch", recipient="reader", op="two", source="local:discussion:18")
+                     stop="First mismatch", recipient="reader", op="two", source="local:discussion:18",
+                     condition_version=1)
         assert second["status"] == "proposed"
         assert "First mismatch" in invoke_text(worker, "show", second["id"])
         for item in (first, second):
@@ -92,7 +93,10 @@ def test_cli_and_mcp_participants_follow_a_changed_result(tmp_path, capsys):
         key = pending["induct"]
         assert act(reviewer, "answer", id=second["id"], choice=1,
                    question_key=key, fail=True)["error"]["code"] == "conflict"
-        run("reader", "answer", "induct", "--choice", "3", "--if-question", key)
+        assert act(reviewer, "answer", id=second["id"], choice=1, question_key=pending[second["id"]],
+                   expected_version=1, fail=True)["error"]["code"] == "conflict"
+        run("reader", "answer", "induct", "--choice", "3", "--if-question", key,
+            "--if-version", str(worker.get("induct")["version"]))
         act(reviewer, "answer", id=second["id"], choice=2, text="Narrow the claim",
             question_key=pending[second["id"]])
         after = worker.guide("goal")
@@ -106,7 +110,10 @@ def test_cli_and_mcp_participants_follow_a_changed_result(tmp_path, capsys):
                    fail=True)["error"]["code"] == "conflict"
         assert worker.get(cond)["condition"] == "unmet"
         current = worker.add("Check narrower claim", id="narrow", goal="goal")
-        linked = act(worker, "link", id="narrow", on=cond, expected_version=current["version"])
+        assert act(worker, "link", id="narrow", on=cond, expected_version=current["version"],
+                   condition_version=1, fail=True)["error"]["code"] == "conflict"
+        linked = act(worker, "link", id="narrow", on=cond, expected_version=current["version"],
+                     condition_version=worker.get(cond)["version"])
         assert linked["advances"] == [cond]
         worker.add("Plain work", id="plain", goal="goal")
         assert run("worker", "link", "plain", cond, "--if-version", "1")["advances"] == [cond]

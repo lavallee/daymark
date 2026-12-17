@@ -268,9 +268,17 @@ def test_reviewer_receives_exact_labels_and_old_keys_cannot_approve_edited_terms
                           expected_version=version)
     question, = reviewer.inbox()["to_answer"]
     assert "https://example.invalid/#a" in question["question"]
-    changed = worker.edit("try", metadata={
+    edits = {
         **saved["metadata"], PATH: {**saved["metadata"][PATH], "stop": "Something different"},
-    })
+    }
+    with pytest.raises(DomainError, match="review"):
+        worker.edit("try", metadata=edits)
+    assert worker.get("try") == saved
+    # A record imported from an older writer can predate the transition guard.
+    changed = {**saved, "metadata": edits}
+    worker.engine._put(changed)
+    assert not reviewer.inbox()["to_answer"]
+    assert reviewer.guide("goal")["next"]["kind"] != "review"
     with pytest.raises(DomainError) as exc:
         reviewer.answer("try", choice=1, question_key=question["key"])
     assert exc.value.code == "conflict" and worker.get("try") == changed
@@ -366,12 +374,166 @@ def test_a_stopped_path_can_close_without_resuming_or_changing_a_condition(team,
     assert worker.get("covered")["condition"] == "unknown"
 
 
-@pytest.mark.parametrize("verb", ["done", "cancel", "park", "archive", "wait"])
-def test_late_review_does_not_reopen_a_closed_path_or_replace_a_new_wait(team, verb):
+@pytest.mark.parametrize("edits", [
+    {"status": "completed"}, {"status": "cancelled"}, {"status": "parked"}, {"archived": True},
+    {"status": "waiting", "waiting_on": "provider"}, {"advances": []}, {"next_move": "agent"},
+])
+def test_late_review_does_not_reopen_imported_closed_paths_or_replace_a_new_wait(team, edits):
     worker, reviewer = team
     worker.report("try", **RESULT, expected_version=start(worker))
     key = reviewer.inbox()["to_answer"][0]["key"]
-    changed = worker.wait("try", "provider") if verb == "wait" else getattr(worker, verb)("try")
+    changed = {**worker.get("try"), **edits}
+    worker.engine._put(changed)
+    assert not reviewer.inbox()["to_answer"]
+    assert not any(m["kind"] == "review" for m in reviewer.guide("goal")["moves"])
     with pytest.raises(DomainError) as exc:
         reviewer.answer("try", choice=3, question_key=key)
     assert exc.value.code == "conflict" and worker.get("try") == changed
+
+
+def test_registered_person_is_one_reviewer_under_name_or_id(team):
+    worker, _ = team
+    worker.add("Evaluate the proof", kind="person", id="evaluator")
+    with pytest.raises(DomainError, match="other than"):
+        propose(worker, reviewer="Evaluate the proof", delegate="evaluator")
+    propose(worker, reviewer="Evaluate the proof")
+    version = worker.accept("try")["version"]
+    with pytest.raises(DomainError, match="own result"):
+        Tasks(worker.engine, actor="evaluator").report("try", **RESULT, expected_version=version)
+    worker.report("try", **RESULT, expected_version=version)
+    key = Tasks(worker.engine, actor="evaluator").inbox()["to_answer"][0]["key"]
+    checked = Tasks(worker.engine, actor="Evaluate the proof").answer("try", choice=1, question_key=key)
+    assert checked["metadata"][PATH]["report"]["answer"]["by"] == "Evaluate the proof"
+
+
+def test_replay_receipts_survive_new_aliases_but_bind_original_intent(team):
+    worker, _ = team
+    args = dict(reviewer="outsider", op="proposal", condition_version=1, source_version=4,
+                source="daymark:message:msg-1")
+    task = propose(worker, **args)
+    version = worker.accept("try")["version"]
+    reporter = Tasks(worker.engine, actor="unregistered")
+    saved = reporter.report("try", **RESULT, expected_version=version, op="result")
+    worker.actor_add("Other", id="other", type="agent", aliases=["outsider", "unregistered"])
+    assert propose(worker, **args) == task
+    for change in ({"reviewer": "other"}, {"condition_version": 2}, {"source_version": 5}):
+        with pytest.raises(DomainError) as exc:
+            propose(worker, **{**args, **change})
+        assert exc.value.code == "conflict"
+    assert reporter.report("try", **RESULT, expected_version=version, op="result") == saved
+    with pytest.raises(DomainError) as exc:
+        Tasks(worker.engine, actor="other").answer("try", choice=1, question_key=(
+            "q:default:try:" + saved["metadata"][QUESTION]["id"]
+        ))
+    assert exc.value.code == "forbidden"
+
+
+def test_named_reviewer_can_use_display_name_and_replay_after_rename(team):
+    worker, _ = team
+    worker.report("try", **RESULT, expected_version=start(worker))
+    critic = Tasks(worker.engine, actor="Check results")
+    key = critic.inbox()["to_answer"][0]["key"]
+    reply = {"choice": 2, "question_key": key, "op": "review"}
+    decision = critic.answer("try", **reply)
+    worker.engine.execute("default", "rename", "identify", {"id": "review", "title": "Review desk"},
+                          expected_version=1, actor="review")
+    assert critic.answer("try", **reply) == decision
+    with pytest.raises(DomainError):
+        critic.answer("try", **{**reply, "choice": 1})
+
+
+@pytest.mark.parametrize("kind", ["link", "propose"])
+@pytest.mark.parametrize("what", ["condition", "goal", "scope"])
+def test_guard_live_target_inside_the_write(team, monkeypatch, kind, what):
+    worker, critic = team
+    task = worker.add("Already underway", id="before")
+    execute = worker.engine.execute
+
+    def edit_first(*args, **kwargs):
+        monkeypatch.setattr(worker.engine, "execute", execute)
+        if what == "condition":
+            critic.assess("covered", "met")
+        elif what == "goal":
+            critic.done("goal")
+        else:
+            critic.edit("covered", scope="another")
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(worker.engine, "execute", edit_first)
+    with pytest.raises(DomainError) as exc:
+        if kind == "link":
+            worker.link("before", "covered", expected_version=1, condition_version=1)
+        else:
+            propose(worker, condition_version=1)
+    assert exc.value.code == "conflict"
+    assert worker.engine.list("default", kind="task") == [task]
+
+
+@pytest.mark.parametrize("kind", ["propose", "link"])
+def test_default_target_guard_rechecks_open_condition_without_a_displayed_version(team, monkeypatch, kind):
+    worker, critic = team
+    task = worker.add("Already underway", id="before")
+    execute = worker.engine.execute
+
+    def edit_first(*args, **kwargs):
+        monkeypatch.setattr(worker.engine, "execute", execute)
+        critic.assess("covered", "met")
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(worker.engine, "execute", edit_first)
+    with pytest.raises(DomainError, match="condition"):
+        if kind == "link":
+            worker.link("before", "covered", expected_version=1)
+        else:
+            propose(worker)
+    assert worker.engine.list("default", kind="task") == [task]
+
+
+@pytest.mark.parametrize("attempt", ["wait", "done", "park", "archive", "delete", "undo", "claim",
+                                     "unlink", "promote", "stage", "retitle", "discard", "cancel"])
+def test_no_pending_review_can_be_lost_or_retargeted(team, attempt):
+    worker, reviewer = team
+    worker.project("Workshop", id="work", preset="product")
+    propose(worker, project="work")
+    held = worker.report("try", **RESULT, expected_version=worker.accept("try")["version"])
+    other = Tasks(worker.engine, actor="peer")
+    edit = {
+        "wait": lambda: other.wait("try", "provider"),
+        "unlink": lambda: other.edit("try", advances=[]),
+        "promote": lambda: other.edit("try", move="agent"),
+        "stage": lambda: other.move("try", stage="shipped"),
+        "retitle": lambda: other.edit("try", title="Different problem"),
+        "discard": lambda: other.edit("try", metadata={}),
+        "delete": lambda: worker.engine.execute("default", "del", "delete", {"id": "try"},
+                                              expected_version=held["version"], actor="peer"),
+    }
+    with pytest.raises(DomainError) as exc:
+        edit.get(attempt, lambda: getattr(other, attempt)("try"))()
+    assert exc.value.code in ("conflict", "forbidden")
+    assert worker.get("try") == held
+    question, = reviewer.inbox()["to_answer"]
+    assert reviewer.guide("goal")["next"]["kind"] == "review"
+    worker.note("try", "More context")
+    with pytest.raises(DomainError, match="changed"):
+        reviewer.answer("try", choice=1, question_key=question["key"], expected_version=held["version"])
+    checked = reviewer.answer("try", choice=1, question_key=question["key"])
+    assert checked["next_move"] == "agent"
+
+
+def test_explicit_reporter_cancellation_withdraws_without_claiming_review(team):
+    worker, reviewer = team
+    saved = worker.report("try", **RESULT, expected_version=start(worker))
+    key = reviewer.inbox()["to_answer"][0]["key"]
+    closed = worker.cancel("try")
+    assert closed["status"] == "cancelled" and closed["notes"] == saved["notes"]
+    assert "answer" not in closed["metadata"][PATH]["report"]
+    assert closed["metadata"][PATH]["report"]["withdrawn_by"] == "runner"
+    assert not reviewer.inbox()["to_answer"]
+    worker.reopen("try")
+    assert not reviewer.inbox()["to_answer"]
+    from daymark.render import guide_text
+
+    assert "Withdrawn by runner" in guide_text(worker.guide("goal"))
+    assert "withdrawn" in worker.guide("goal")["next"]["reason"]
+    with pytest.raises(DomainError):
+        reviewer.answer("try", choice=3, question_key=key)

@@ -346,6 +346,7 @@ def _simple_commands(sub) -> None:
     answer.add_argument("id")
     answer.add_argument("text", nargs="?")
     answer.add_argument("--if-question", metavar="KEY", help="Match the exact question from the inbox")
+    answer.add_argument("--if-version", type=int, metavar="N", help="Require the displayed task version as well")
     answer.add_argument("--choice", type=int, metavar="N", help="Number of the chosen option")
     answer.add_argument("--heard-from", metavar="WHO", help="Relay an answer this person gave somewhere else")
     answer.add_argument("--make-standing", action="store_true", help="Also create a standing grant from this answer")
@@ -682,6 +683,8 @@ def _simple_commands(sub) -> None:
     path.add_argument("--minutes", type=int, help="Estimated effort")
     path.add_argument("--source", help="Origin system:kind:id, unique in this workspace")
     path.add_argument("--id", help="Choose the proposal ID")
+    for command in (path, link):
+        command.add_argument("--if-condition-version", type=int, metavar="N", help="Require the displayed condition version")
     report = add("report", "Record a result and ask the path reviewer in their inbox", writes=True)
     report.add_argument("id", help="Path task ID")
     report.add_argument("signal", choices=("supports", "against", "inconclusive"))
@@ -1126,11 +1129,13 @@ def _simple(args, engine) -> int:
         view = tasks.guide(args.goal, for_actor=args.for_)
         out(view, render.guide_text(view))
     elif name == "link":
-        entity(tasks.link(args.id, args.condition, expected_version=args.if_version, op=op))
+        entity(tasks.link(args.id, args.condition, expected_version=args.if_version,
+                          condition_version=args.if_condition_version, op=op))
     elif name == "path":
         entity(tasks.path(args.condition, args.title, test=args.test, stop=args.stop,
                           reviewer=args.reviewer, delegate=args.delegate, project=args.project,
-                          minutes=args.minutes, source=args.source, id=args.id, op=op))
+                          minutes=args.minutes, source=args.source, id=args.id, op=op,
+                          condition_version=args.if_condition_version))
     elif name == "report":
         entity(tasks.report(args.id, args.signal, evidence=args.evidence, ref=args.ref,
                             expected_version=args.if_version, op=op))
@@ -1155,7 +1160,7 @@ def _simple(args, engine) -> int:
                          end_state=args.end_state, grant_scope=args.grant_scope, op=op))
     elif name == "answer":
         entity(tasks.answer(args.id, args.text, choice=args.choice, heard_from=args.heard_from,
-                            question_key=args.if_question, make_standing=args.make_standing,
+                            question_key=args.if_question, make_standing=args.make_standing, expected_version=args.if_version,
                             grant_scope=args.grant_scope, op=op))
     elif name == "grant":
         if args.action == "add":

@@ -29,6 +29,7 @@ from pydantic import ValidationError
 
 from . import coordination, paths, plans, views
 from .client import Client
+from .participants import Directory
 from .cursors import cursor_number
 from .models import (
     MAX_EXACT,
@@ -448,83 +449,13 @@ class Tasks:
                 if action == "undo" or review_token is not None or expected_version is not None or self.engine.get(*self._ws, id)["version"] == version:
                     raise  # Stale explicit precondition or a domain refusal such as a live claim.
 
-    @staticmethod
-    def _missing(exc):
-        return getattr(exc, "code", None) == "not_found" or (
-            getattr(exc, "status_code", None) == 404
-        )
-
-    def _actor_match(self, item, wanted, fold_text):
-        if fold_text(item["title"].strip()) == wanted:
-            return True
-        if item["kind"] == "actor":
-            if any(fold_text(alias.strip()) == wanted for alias in item.get("aliases") or ()):
-                return True
-            principal = item.get("messaging_principal")
-            if principal and fold_text(principal.strip()) == wanted:
-                return True
-        return False
+    _missing = staticmethod(Directory._missing)
 
     def _person(self, value, *, inbox=False):
-        """An actor or person's ID from an ID, name, alias, or messaging principal
-        (exact, ignoring case). An unknown name is refused on writes. Inbox reads
-        require a unique person or actor and return None otherwise."""
-        try:
-            found = self.engine.get(*self._ws, value)
-            if found["kind"] in {"person", "principal", "actor"}:
-                return found["id"] if not inbox or found["kind"] in {"person", "actor"} else None
-        except Exception as exc:  # client and store raise different types
-            if not self._missing(exc):
-                raise
-        from .search import fold_text
-
-        wanted = fold_text(value.strip())
-        matches = [
-            item
-            for kind in ("actor", "person", "principal")
-            for item in self.engine.list(*self._ws, kind=kind)
-            if self._actor_match(item, wanted, fold_text)
-        ]
-        if inbox:
-            return (
-                matches[0]["id"]
-                if len(matches) == 1 and matches[0]["kind"] in {"person", "actor"}
-                else None
-            )
-        if len(matches) > 1:
-            raise DomainError(
-                "invalid", "Several actors or people have that name; use an ID", sorted(item["id"] for item in matches)
-            )
-        if matches:
-            return matches[0]["id"]
-        raise DomainError(
-            "invalid",
-            "No person or actor in this workspace has that ID or name",
-            ['Add them first: daymark actor add "NAME" --type person (or --kind person)'],
-        )
+        return Directory(self.engine, *self._ws).person(value, inbox=inbox)
 
     def _actor_names(self, name):
-        """Resolve an actor name to (canonical_id, matching_names_set, actor_entity_or_None).
-
-        When ``name`` uniquely matches an actor record, all of its known spellings
-        (id, aliases, messaging_principal, plus the requested name) match in inbox
-        and digest reads. When no actor record matches, falls back to exact ``name``.
-        """
-        actor_id = self._person(name, inbox=True)
-        if actor_id is None:
-            return name, {name}, None
-        try:
-            entity = self.engine.get(*self._ws, actor_id)
-        except Exception as exc:
-            if not self._missing(exc):
-                raise
-            return name, {name}, None
-        if entity["kind"] != "actor":
-            return name, {name}, entity
-        names = {name, entity["id"], *(entity.get("aliases") or ())}
-        if entity.get("messaging_principal"):
-            names.add(entity["messaging_principal"])
-        return entity["id"], names, entity
+        return Directory(self.engine, *self._ws).names(name)
 
     def _resolve(self, fields, *, retry=None):
         if "lead" in fields:  # A project's lead is its assignee.
@@ -1171,7 +1102,7 @@ class Tasks:
     def _sequence(self, id, request_id, request, build, *, replay):
         """Several ordered changes to one record, all or nothing.
 
-        ``build`` receives the current record and returns (action, fields)
+        ``build`` receives the current record and any retry receipt and returns (action, fields)
         steps. The batch is recorded under ``request_id`` with the caller's own
         ``request``, so a retry returns the first result even though the steps
         were derived from a record that has since changed.
@@ -1181,7 +1112,7 @@ class Tasks:
             # the first attempt read it, so a retry rebuilds the same steps.
             retry = self._retry_context(self._part_id(request_id, "0:note"), "note", id) if replay else None
             current = retry["before"] if retry else self.engine.get(*self._ws, id)
-            steps = build(current)
+            steps = build(current, retry)
             operations = [
                 {
                     "operation_id": self._part_id(request_id, f"{index}:{action}"),
@@ -1204,7 +1135,8 @@ class Tasks:
 
     def path(
         self, condition, title, *, test, stop, reviewer, delegate=None,
-        project=None, minutes=None, source=None, id=None, op=None,
+        project=None, minutes=None, source=None, id=None, op=None, condition_version=None,
+        source_version=None,
     ):
         """Propose one testable way forward. Copy prerequisites and scope at proposal time."""
         paths.text(condition, "Condition ID", 128)
@@ -1215,10 +1147,27 @@ class Tasks:
         if minutes is not None and (type(minutes) is not int or not 1 <= minutes <= 525_600):
             raise DomainError("invalid", "Minutes must be a whole number from 1 to 525,600")
         brief = paths.terms(test, stop, reviewer)
+        self._check_expected_version(condition_version)
+        self._check_expected_version(source_version)
+        if source_version is not None and source is None:
+            raise DomainError("invalid", "Name the source of this version")
+        if delegate is not None:
+            delegate = paths.text(delegate, "Delegate", 200)
+        # The guard is included in the request digest. The original spellings
+        # are separate from the resolved directory IDs stored on the task.
+        guard = {
+            "id": condition, "version": condition_version, "source_version": source_version,
+            "reviewer": brief["reviewer"], "delegate": delegate,
+        }
         retry = self._retry_context(op, "create", id)
         if retry:
-            # The condition may have changed or closed since the original proposal.
+            # Reuse resolved identities even if an alias now names somebody else.
             basis = retry["result"]
+            original = paths.path_brief(basis)
+            if not original:
+                raise DomainError("conflict", "Operation ID belongs to a different request")
+            brief["reviewer"] = original["reviewer"]
+            delegate = basis["delegate_id"]
         else:
             basis = self.get(condition)
             if basis["kind"] != "condition" or basis["archived"] or basis["status"] != "open":
@@ -1231,13 +1180,11 @@ class Tasks:
                 if (team["kind"] != "project" or team["archived"] or team["managed_by"]
                         or team["status"] not in views.LIVE_WORK):
                     raise DomainError("invalid", "Choose an active project managed here")
-        reviewer_id, names, actor = self._actor_names(brief["reviewer"])
-        if not retry and actor and actor["archived"]:
-            raise DomainError("invalid", "Choose a current reviewer")
-        brief["reviewer"] = reviewer_id
-        if delegate is not None:
-            delegate = paths.text(delegate, "Delegate", 200)
-            if not retry:
+            reviewer_id, names, actor = self._actor_names(brief["reviewer"])
+            if actor and actor["archived"]:
+                raise DomainError("invalid", "Choose a current reviewer")
+            brief["reviewer"] = reviewer_id
+            if delegate is not None:
                 delegate = self._person(delegate)
                 target = self.get(delegate)
                 if target["archived"] or target["kind"] not in ("person", "actor"):
@@ -1247,7 +1194,7 @@ class Tasks:
         return self.propose(
             title, advances=[condition], after=basis["depends_on"], scope=basis["scope"],
             move="agent", delegate=delegate, project=project, minutes=minutes,
-            metadata={paths.PATH: brief}, source=source, id=id, op=op,
+            metadata={paths.PATH: brief}, source=source, id=id, op=op, condition_guard=guard,
         )
 
     def report(self, id, signal, *, evidence, ref, expected_version, op=None):
@@ -1263,16 +1210,19 @@ class Tasks:
         # Two actors can both start before either first receipt is visible.
         request = {"id": id, "report": result, "by": me, "expected_version": expected_version}
 
-        def build(current):
+        def build(current, retry):
             # Check on every attempt, including retries built from the original receipt.
             if current["version"] != expected_version:
                 raise DomainError("conflict", "The path changed. Read it before reporting.")
             brief = paths.path_brief(current)
             if not brief or not current["advances"]:
                 raise DomainError("invalid", "Choose a path linked to a condition")
-            reviewer, names, _ = self._actor_names(brief["reviewer"])
-            if me in names or self._actor_names(me)[0] == reviewer:
-                raise DomainError("forbidden", "A reviewer cannot report their own result")
+            if not retry:
+                reviewer, names, person = self._actor_names(brief["reviewer"])
+                if person and person["archived"]:
+                    raise DomainError("invalid", "Choose a current reviewer")
+                if me in names or self._actor_names(me)[0] == reviewer:
+                    raise DomainError("forbidden", "A reviewer cannot report their own result")
             return self._question_steps(
                 current, base, me, paths.review_fields(brief, result), report=result,
             )
@@ -1372,7 +1322,7 @@ class Tasks:
             **({"grant_scope": grant_scope} if grant_scope else {}),
         }
 
-        def build(current):
+        def build(current, retry):
             return self._question_steps(current, base, me, {
                 "text": text, "to": to, "options": options, "recommend": recommend,
                 **({"response_kind": kind} if kind else {}),
@@ -1395,6 +1345,7 @@ class Tasks:
         grant_scope=None,
         grant_rationale=None,
         op=None,
+        expected_version=None,
     ):
         """Answer the open question on a task and return it to whoever moves next.
 
@@ -1406,7 +1357,10 @@ class Tasks:
         """
         if heard_from is not None and (not isinstance(heard_from, str) or not 1 <= len(heard_from.strip()) <= 200):
             raise DomainError("invalid", "Name who gave the answer, in 1 to 200 characters")
+        self._check_expected_version(expected_version)
         request = {"answer": text, "choice": choice, "id": id, "heard_from": heard_from}
+        if expected_version is not None:
+            request["expected_version"] = expected_version
         if question_key is not None:
             if not isinstance(question_key, str) or not question_key:
                 raise DomainError("invalid", "Use the question key from the inbox")
@@ -1414,7 +1368,9 @@ class Tasks:
         base, me = self._op_id(op), self._me()
         captured_question = {}
 
-        def build(current):
+        def build(current, retry):
+            if expected_version is not None and expected_version != current["version"]:
+                raise DomainError("conflict", "The task changed. Read the current question before answering.")
             question = coordination.open_question(current)
             if not question:
                 raise DomainError("conflict", "This task has no unanswered question")
@@ -1424,23 +1380,16 @@ class Tasks:
             review = question.get("path_report") is True
             if review:
                 request["review_by"] = me
-                if current["archived"] or current["status"] != "open" or current["next_move"] != "answer":
-                    raise DomainError("conflict", "The path is no longer open for review")
-                brief = paths.path_brief(current)
-                report = brief.get("report") if brief else None
-                if (
-                    not report or "answer" in report or report["question_id"] != question.get("id")
-                    or report["by"] != question.get("by")
-                    or any(question.get(k) != v for k, v in paths.review_fields(brief, report).items())
-                ):
+                if not paths.reviewable(current):
                     raise DomainError("conflict", "The report no longer matches this review")
+                brief = paths.path_brief(current)
+                report = brief["report"]
                 if question_key is None:
                     raise DomainError("invalid", "Use the review question key from the inbox")
                 if heard_from or make_standing or grant_scope is not None or grant_rationale is not None:
                     raise DomainError("forbidden", "Path reviews cannot be relayed or grant authority")
-                reviewer, names, _ = self._actor_names(brief["reviewer"])
-                if not me or me not in names or self._actor_names(me)[0] != reviewer or report["by"] in names:
-                    raise DomainError("forbidden", "Only the named reviewer can answer this report")
+                if not retry:
+                    paths.require_reviewer(Directory(self.engine, *self._ws), brief, me)
             if me is not None and question.get("by") == me and not heard_from:
                 raise DomainError(
                     "forbidden", "The actor who asked cannot answer its own question",
@@ -1465,6 +1414,7 @@ class Tasks:
             if review:
                 path = metadata[paths.PATH]
                 metadata[paths.PATH] = {**path, "report": {**path["report"], "answer": given}}
+                changes["review_key"] = question_key
                 if picked != 1:  # Change course, Stop and free text require a new decision.
                     changes.update(status="waiting", waiting_on=report["by"])
             return [
@@ -1733,7 +1683,8 @@ class Tasks:
         for item in self._addressed(names if len(names) > 1 else name):
             meta = item.get("metadata") or {}
             question, follow = meta.get(coordination.QUESTION) or {}, meta.get(coordination.FOLLOWUP) or {}
-            if coordination.open_question(item) and question.get("to") in names:
+            if (coordination.open_question(item) and question.get("to") in names
+                    and (question.get("path_report") is not True or paths.reviewable(item))):
                 to_answer.append(item)
             elif any(coordination.answered_waiting(item, alias) for alias in names):
                 answered.append(item)
@@ -2384,27 +2335,38 @@ class Tasks:
         """Say how a condition stands, with the evidence and optional citable source refs."""
         base = self._op_id(op)
         evidence_op = self._part_id(base, "evidence")
-        if evidence_refs is not None and (
-            not isinstance(evidence_refs, (list, tuple)) or
-            any(not isinstance(r, str) or not r.strip() for r in evidence_refs)
-        ):
-            raise DomainError("invalid", "Evidence references must be a list of nonblank strings")
-        refs = None if evidence_refs is None else [r.strip() for r in evidence_refs]
 
         def build(current, retry):
             if current["kind"] != "condition":
                 raise DomainError("invalid", "Only a condition can be assessed")
             if retry and not evidence and self._retry_context(evidence_op, "note", id):
                 raise DomainError("conflict", "Operation ID belongs to an assessment with evidence")
+            # An older writer copied any existing marker unchanged. Rebuild that
+            # exact request (including its reference filtering) only on replay.
+            legacy = retry and (
+                retry["result"]["metadata"].get("daymark.assessment")
+                == current["metadata"].get("daymark.assessment")
+            )
+            refs = None
+            if evidence_refs is not None:
+                if legacy:
+                    try:
+                        refs = [r.strip() for r in evidence_refs if isinstance(r, str) and r.strip()]
+                    except TypeError:
+                        raise DomainError("invalid", "Evidence references must be iterable") from None
+                elif isinstance(evidence_refs, (list, tuple)) and all(
+                    isinstance(r, str) and r.strip() for r in evidence_refs
+                ):
+                    refs = [r.strip() for r in evidence_refs]
+                else:
+                    raise DomainError("invalid", "Evidence references must be a list of nonblank strings")
             fields = {"condition": state}
-            # Mark the actual assessment even when its verdict has not changed.
-            # Replay pre-marker payloads exactly, including an omitted metadata field.
-            marker = {
-                "version": current["version"] + 1, "state": state,
-                "note": len(current["notes"]) + 1 if evidence else None,
-                "references": refs is not None,
-            }
-            if not retry or "daymark.assessment" in retry["result"]["metadata"]:
+            if not legacy:
+                marker = {
+                    "version": current["version"] + 1, "state": state,
+                    "note": len(current["notes"]) + 1 if evidence else None,
+                    "references": refs is not None,
+                }
                 fields["metadata"] = {**current["metadata"], "daymark.assessment": marker}
             if refs is not None:
                 fields.setdefault("metadata", dict(current["metadata"]))["daymark.evidence_refs"] = refs
@@ -2483,9 +2445,10 @@ class Tasks:
             )
         return created
 
-    def link(self, id, condition, *, expected_version, op=None):
+    def link(self, id, condition, *, expected_version, op=None, condition_version=None):
         """Add one condition to existing work, preserving its other links and schedule."""
         self._check_expected_version(expected_version)
+        self._check_expected_version(condition_version)
         if expected_version is None:
             raise DomainError("invalid", "Use the displayed task version")
         if any(not isinstance(x, str) or not x.strip() or len(x) > 128 for x in (id, condition)):
@@ -2507,7 +2470,8 @@ class Tasks:
                 goal = self.get(target["goal_id"])
                 if goal["archived"] or goal["status"] != "open":
                     raise DomainError("invalid", "Choose an open goal")
-            return {"advances": [*task["advances"], condition]}
+            return {"advances": [*task["advances"], condition],
+                    "condition_guard": {"id": condition, "version": condition_version}}
 
         return self._act(id, "update", build=build, op=op, expected_version=expected_version)
 

@@ -20,7 +20,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from . import __version__, cursors, outbox, plans, project_feed, ranks
+from . import __version__, cursors, outbox, paths, plans, project_feed, ranks
 from .models import (
     ACTOR_IDENTITY,
     OBVIATE_METADATA,
@@ -1199,6 +1199,19 @@ class Store:
                 invalid("Entity ID required")
             if self._review_token(workspace, payload["id"]) != token:
                 raise DomainError("conflict", "The reviewed entity has changed or was replaced")
+        # Request-only preconditions participate in receipt matching. Check
+        # them on fresh writes under this same transaction, never on replays.
+        guard = review_key = None
+        if "condition_guard" in payload or "review_key" in payload:
+            payload = dict(payload)
+            if "condition_guard" in payload:
+                guard = payload.pop("condition_guard")
+                if action not in ("create", "update") or not isinstance(guard, dict):
+                    invalid("A condition guard is an object for creating or linking work")
+            if "review_key" in payload:
+                review_key = payload.pop("review_key")
+                if action != "update" or not isinstance(review_key, str):
+                    invalid("A review key is text for answering a report")
         now = normalize_now().isoformat()
         taking = action == "take"
         if taking:
@@ -1459,6 +1472,9 @@ class Store:
             # The kernel stamps when and by whom, so a replayed request is identical.
             raw["bank"] = {"since": now, **payload["bank"]}
         data = self._validated(raw)
+        if guard is not None:
+            paths.guard_condition(self, data, guard, proposal=action == "create")
+        paths.guard_review(self, before, data, action, review_key, self._actor)
         if action != "note":
             self._guard_actor(workspace, before, None if action == "delete" else data)
         # A banked task is parked and an obviated one is cancelled; the record never
@@ -2442,6 +2458,7 @@ class Store:
             restored.update(lease_owner=None, lease_until=None, lease_token=None)
             if restored["reminder_state"] == "leased":
                 restored["reminder_state"] = "pending"
+        paths.guard_review(self, current, restored, "undo", None, self._actor)
         self._put(restored)
         if current:
             self._invalidate_reminders(current, restored, operation_id, now)

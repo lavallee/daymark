@@ -180,6 +180,7 @@ TOOLS = [
                 "drop": {"type": "array", "items": {"type": "string"}},
                 "id": {"type": "string"},
                 "expected_version": {"type": "integer", "minimum": 0},
+                "condition_version": {"type": "integer", "minimum": 1},
                 "question_key": {"type": "string", "minLength": 1},
                 "review_token": {"type": "string"},
                 "text": {"type": "string"},
@@ -290,14 +291,14 @@ _ACT_ARGS = {
     "defer": {"until"},
     "remind": {"when", "recipient"},
     "ask": {"text", "recipient", "set", "choice"},
-    "answer": {"text", "choice", "recipient", "question_key"},
+    "answer": {"text", "choice", "recipient", "question_key", "expected_version"},
     "followup": {"text", "when", "recipient"},
     "seen": {"recipient", "expected_version"},
     "block": {"on"},
     "unblock": {"on"},
-    "link": {"on", "expected_version"},
+    "link": {"on", "expected_version", "condition_version"},
     "condition": {"text", "set"},
-    "path": {"text", "test", "stop", "recipient", "delegate", "project", "minutes", "source"},
+    "path": {"text", "test", "stop", "recipient", "delegate", "project", "minutes", "source", "condition_version"},
     "report": {"signal", "evidence", "ref", "expected_version"},
     "assess": {"state", "text", "expected_version", "set"},
     "claim": {"minutes", "expected_version"},
@@ -362,7 +363,7 @@ def _validate_arguments(name, args):
             "intake": ("text", "project"), "obviate": ("by", "evidence"),
         }.get(verb, ())
         allowed = _ACT_ARGS.get(verb, set()) | {"action", "op"}
-        if verb in {"accept", "dismiss", "forget", "undo", "wait", "resume", "restore_profile", "note", "claim", "assess", "report", "link"} and "expected_version" in args:
+        if verb in {"accept", "dismiss", "forget", "undo", "wait", "resume", "restore_profile", "note", "claim", "assess", "report", "link", "answer"} and "expected_version" in args:
             _validate_value(
                 "expected_version", args["expected_version"], {"type": "integer", "minimum": 1}
             )
@@ -483,7 +484,8 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
             item = tasks.ask(id, args["text"], to=args["recipient"], options=args.get("set", ()),
                              recommend=args.get("choice"), op=op)
         elif action == "answer":
-            item = tasks.answer(id, args.get("text"), choice=args.get("choice"), heard_from=args.get("recipient"), question_key=args.get("question_key"), op=op)
+            item = tasks.answer(id, args.get("text"), choice=args.get("choice"), heard_from=args.get("recipient"),
+                                question_key=args.get("question_key"), expected_version=args.get("expected_version"), op=op)
         elif action == "followup":
             item = tasks.followup(id, args["text"], after=args["when"], for_=args.get("recipient"), op=op)
         elif action == "defer":
@@ -493,12 +495,13 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
         elif action == "condition":
             item = tasks.condition(args["text"], goal=id, requires=args.get("set"), op=op)
         elif action == "link":
-            item = tasks.link(id, args["on"], expected_version=args["expected_version"], op=op)
+            item = tasks.link(id, args["on"], expected_version=args["expected_version"],
+                              condition_version=args.get("condition_version"), op=op)
         elif action == "path":
             item = tasks.path(id, args["text"], test=args["test"], stop=args["stop"],
                               reviewer=args["recipient"], delegate=args.get("delegate"),
                               project=args.get("project"), minutes=args.get("minutes"),
-                              source=args.get("source"), op=op)
+                              source=args.get("source"), condition_version=args.get("condition_version"), op=op)
         elif action == "report":
             item = tasks.report(id, args["signal"], evidence=args["evidence"], ref=args["ref"],
                                 expected_version=args["expected_version"], op=op)

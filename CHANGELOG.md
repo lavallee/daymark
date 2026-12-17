@@ -19,7 +19,10 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
   task to a different participant in one atomic operation. The named reviewer
   must use the current key. Only Continue restores the previous move. Change
   course, Stop and text-only replies hold work for explicit disposition.
-  Pending reviews stay out of daily opening's execution list.
+  Pending reviews stay out of daily opening's execution list. A pending
+  path can receive notes. Only the reporter can withdraw it with `cancel`.
+  Its observation remains visible. `answer --if-version N` can also check
+  for late notes. `link` and `path` accept `--if-condition-version N`.
 - Python, CLI and MCP expose these reads and actions. `GET /v1/guide` serves
   the authenticated view. Clients send writes through existing versioned
   operations. See [the walkthrough](docs/outcome-paths.md).
@@ -28,12 +31,12 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 - The stored schema is unchanged. The new conventions use optional metadata
   on ordinary tasks and conditions. Upgrade all clients participating in
-  path reviews together. An older client or a low-level write can bypass the
+  path reviews together. An older embedded store or an import can bypass the
   review convention. Actor names in an embedded workspace require trust.
 - `assess` accepts repeated `--ref` and an optional `--if-version`. New
   assessments record their version. A later note or title edit no longer
-  consumes a request to reassess finished work. Older records expose state
-  transitions but can lack markers for repeated judgments of the same state.
+  consumes a request to reassess finished work. The guide matches earlier
+  judgments to stored receipts and omits evidence of uncertain origin.
   Python callers should pass a list or tuple of nonblank references.
 - `assess`, `set_bottleneck` and `bank_keep` rebuild their edits on a
   conflicting write or reject a stale explicit version. A combined assessment

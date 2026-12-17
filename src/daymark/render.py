@@ -237,6 +237,8 @@ def _path_lines(path):
         out.append(f"{report['signal']} · {report['by']}: {report['evidence']} [{report['ref']}]")
         if answer := report.get("answer"):
             out.append(f"Review by {answer['by']}: {answer['text']}")
+        if withdrawn := report.get("withdrawn_by"):
+            out.append(f"Withdrawn by {withdrawn} without a review")
     return [_single_line(line) for line in out]
 
 
@@ -1561,7 +1563,8 @@ MCP_GUIDE = (
     "Link existing work with link id=TASK on=CONDITION expected_version=N. "
     "path takes id=CONDITION text=title test stop recipient=reviewer and optional delegate, project, minutes, source. "
     "It proposes a task. Check show before deciding. report takes id=TASK signal=supports|against|inconclusive "
-    "evidence ref expected_version. The reviewer answers with question_key. Only choice 1 continues. Others pause. "
+    "evidence ref expected_version. Guard link/path with condition_version. The reviewer answers with question_key "
+    "and optional expected_version. Only choice 1 continues. Others pause. "
     "assess takes id=CONDITION state text and optional set of evidence references and expected_version.\n"
     "Use Daymark for the person's request\n"
     '• Keep a named scope on the first read. Use find with source and scope for an exact match. '
@@ -1645,7 +1648,8 @@ Commands (add --json to any for structured output)
   daymark path CONDITION TITLE --test T --stop S --reviewer WHO [--delegate ACTOR] [--source system:kind:id]
       Propose a test. Review the terms in show before accepting. Report against the task version.
   daymark report TASK supports|against|inconclusive --evidence TEXT --ref REF --if-version N
-      The reviewer answers with the inbox key. Only choice 1 continues. Other replies hold the task.
+      Guard path and link with --if-condition-version N. The reviewer answers with the inbox key and
+      optional --if-version N. Only choice 1 continues. Other replies hold work. The reporter can cancel to withdraw.
   daymark explore [GOAL] [--scope NAME]   what must be true for a goal, what is next, what is stuck
   daymark condition "..." --goal G  record such a condition. Add --requires ID for a prerequisite.
   daymark assess ID STATE [--evidence T] [--ref REF] [--if-version N]   judge a condition separately

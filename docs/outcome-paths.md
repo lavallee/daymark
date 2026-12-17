@@ -86,6 +86,16 @@ It records a note, gives up the claim and asks the reviewer one question
 in a single transaction. A report may describe a failure before a test
 could run. It never attests that the task was ready or the evidence valid.
 A stale edit or another participant's active claim prevents the handoff.
+To propose or link work from an earlier read, add `--if-condition-version N`
+to `path` or `link`. The store checks the condition and its goal again in
+the write transaction. The version on `link --if-version` is the task's.
+
+While the question is open, keep the title, links, terms and status intact.
+Participants can still add notes. A reviewer can pair `--if-version N` on
+`answer` with the inbox key to detect new context. If the reviewer is
+unavailable or the test needs revision, the reporter can explicitly
+`cancel` the task. This withdraws the request and keeps the original
+observation without recording an answer. Propose a revised test separately.
 
 Only the named reviewer may answer through these verbs. The reviewer
 cannot relay a reply or create a standing grant. Choice 1 (Continue)
@@ -126,10 +136,12 @@ reports remain in the task's notes and history. A review is a participant's
 judgment. An assessment is a separate judgment about a condition. Neither
 replaces independent verification or the actual decision maker.
 
-Use a current client for every participant. These are conventions on
-ordinary tasks, questions and metadata. Older clients and raw writes can
-bypass the conventions. They are not a security policy or a certification
-system. The guide never runs a worker, sends a message or changes a record.
+Use a current client and store for every participant. The store protects
+pending reviews during ordinary writes. An older embedded store or a
+snapshot import can bypass that protection. Local identity labels require
+trust. A guide withholds evidence it cannot match to an assessment, for
+example after a partial restore. Inspect the original notes and events.
+The guide never runs a worker, sends a message or changes a record.
 A scheduler can use `inbox --count` to check for addressed activity and
 pull the full question only when needed.
 

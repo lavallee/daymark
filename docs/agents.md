@@ -441,6 +441,8 @@ For uncertain work, use `daymark path CONDITION TITLE --test T --stop S
 PROJECT`, `--minutes N`, or `--source system:kind:id` for an authorized
 reference. A source link leaves the original conversation alone. Read
 `show TASK` before a decision. A path is a proposal until accepted.
+Add `--if-condition-version N` to `link` or `path` when acting on a
+displayed condition. MCP calls use `condition_version`.
 
 Use `daymark report TASK supports|against|inconclusive --ref REF --evidence
 TEXT --if-version N`. The current task version guards the result and the
@@ -448,6 +450,9 @@ release of any claim. The named reviewer uses `inbox` and `answer TASK
 --if-question KEY --choice N`. Choice 1 continues. Choice 2 (Change course),
 choice 3 (Stop) and free text leave work waiting on the reporter. The
 reviewer cannot be the reporter, relay a reply or grant standing authority.
+Keep the pending work intact. Add notes for new evidence. Use `--if-version N`
+on `answer` to also check for a newer task version. Only the reporter can
+withdraw a pending request with `cancel TASK`, which preserves the report.
 Use `assess CONDITION STATE --if-version N --evidence TEXT --ref REF` with
 the condition version to record the judgment separately. Repeat `--ref` as
 needed. Keep distinct operation IDs for each intent.

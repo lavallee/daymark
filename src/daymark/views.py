@@ -6,6 +6,7 @@ one view and missing from another. Nothing in this module writes.
 
 from __future__ import annotations
 
+import hashlib
 import heapq
 import json
 import sqlite3
@@ -15,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import cursors, plans
 from .models import DomainError, Temporal, day_offset, normalize_now, start_has_arrived
-from .store import STALE
+from .store import STALE, canonical
 
 LIVE = ("proposed", "open", "waiting")
 DONE = ("completed", "cancelled")
@@ -2082,29 +2083,104 @@ def _explore_refs(store, workspace, ids, scope):
     return statuses, visible
 
 
-def _assessed_at(store, workspace, item):
-    """The last explicit assessment, not a subsequent comment or title edit.
+def _assessments(store, workspace, conditions, finished, for_guide):
+    """Batch event keys in native cursor order, leaving large snapshots on disk."""
+    selected = [c for c in conditions if for_guide or finished[c["id"]]]
+    ids = [c["id"] for c in selected if c["version"] > 1 and c["status"] != "cancelled"]
+    history = {}
+    for chunk in _id_pages(store, ids):
+        rows = store.db.execute(
+            "SELECT e.entity_id,e.seq,e.action,e.operation_id,e.actor,o.payload_hash "
+            "FROM daymark_events e JOIN daymark_event_cursors c ON c.event_seq=e.seq "
+            "LEFT JOIN daymark_operations o ON e.action='update' AND o.workspace=e.workspace "
+            "AND o.operation_id=e.operation_id WHERE e.workspace=? AND e.entity_id IN ({}) "
+            "ORDER BY c.seq DESC".format(",".join("?" * len(chunk))), (workspace, *chunk),
+        )
+        for id, *row in rows:
+            history.setdefault(id, []).append(row)
+    return {
+        c["id"]: _assessment(store, c, history.get(c["id"], ()), timed=bool(finished[c["id"]]))
+        for c in selected
+    }
 
-    For older records, a state transition is observable. An unchanged
-    verdict without a marker cannot be distinguished from an ordinary edit.
+
+def _assessment(store, item, events, *, timed):
+    """Match the last verdict to its receipt, including same-state 0.14 writes.
+
+    Older clients copied prior markers and references. Even an unchanged
+    verdict with identical references can be distinguished from a title edit
+    by the fields in the original request.
     """
-    if item["version"] == 1:
-        return normalize_now(item["created_at"])
-    for before_json, after_json in store._entity_history(
-        workspace, item["id"], "e.before_data,e.after_data", -1
-    ):
-        if after_json is None:
+    from .tasks import Tasks
+
+    empty = {"assessment_version": None, "evidence": []}
+    uncertain = False
+    latest, note, count = item, None, 0
+    for seq, action, op, actor, digest in events:
+        if action == "note":
+            note = op, actor
+            count += 1
             continue
-        after = json.loads(after_json)
-        marker = after.get("metadata", {}).get("daymark.assessment")
-        marked = (isinstance(marker, dict) and type(marker.get("version")) is int
-                  and marker["version"] == after.get("version") and marker.get("state") == after.get("condition"))
-        if marked or not before_json or json.loads(before_json).get("condition") != after.get("condition"):
-            return normalize_now(after["updated_at"])
-    return normalize_now(item["created_at"])
+        if action == "create":
+            break
+        # Notes only append. Walk back over them without reading a copy of
+        # every earlier note. Check exactly which fields the update supplied.
+        version = latest["version"] - count
+        metadata = latest["metadata"]
+        marker = metadata.get("daymark.assessment")
+
+        def matches(**fields):
+            payload = {"id": item["id"], "condition": latest["condition"], **fields}
+            request = canonical(["update", payload, version - 1])
+            return hashlib.sha256(request.encode()).hexdigest() == digest
+
+        supplied = digest and matches(metadata=metadata)
+        marked = (supplied and isinstance(marker, dict) and type(marker.get("version")) is int
+                  and marker["version"] == version and marker.get("state") == latest["condition"])
+        at = None
+        if not marked or timed:
+            before_json, after_json = store.db.execute(
+                "SELECT before_data,after_data FROM daymark_events WHERE seq=?", (seq,)
+            ).fetchone()
+            if not before_json or not after_json:
+                break
+            before, after = json.loads(before_json), json.loads(after_json)
+            at = after["updated_at"]
+            if not supplied and not (digest and matches()):
+                if before["condition"] != after["condition"] or (
+                    action == "undo" and before["metadata"] != after["metadata"]
+                ):
+                    return at, empty
+                if action == "update" and not digest:
+                    # Partial restore. Keep the last provable time, but an
+                    # unverified update might have superseded its evidence.
+                    uncertain = True
+                latest, note, count = before, None, 0
+                continue
+        if uncertain:
+            return at, empty
+        result = {"assessment_version": version, "evidence": []}
+        refs = metadata.get("daymark.evidence_refs")
+        index = len(latest["notes"]) - count
+        if marked:
+            supplied = marker.get("references") is True
+            paired = (note and type(marker.get("note")) is int and marker["note"] == index + 1
+                      and Tasks._pair_first_id(note[0], "update") == op)
+        else:
+            supplied = supplied and metadata == {**before["metadata"], "daymark.evidence_refs": refs}
+            paired = note and Tasks._part_id(op, "evidence") == note[0]
+        if supplied and isinstance(refs, list):
+            result["evidence_refs"] = [r for r in refs if isinstance(r, str) and r.strip()]
+        if (paired and note[1] == actor and 0 <= index < len(item["notes"])
+                and latest["notes"][index] == item["notes"][index]):
+            excerpt = item["notes"][index]["text"].strip()[:240]
+            if excerpt:
+                result["evidence"] = [excerpt]
+        return at, result
+    return item["created_at"], empty
 
 
-def explore(store, workspace, goal_id=None, *, now=None, scope=None):
+def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=False):
     """Conditions and the work moving them, for one goal or the whole workspace.
 
     A condition is on the **frontier** when it is not met and everything it
@@ -2154,6 +2230,7 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None):
                 else:
                     counts = outside_advancing[target]
                     counts[task["status"]] = counts.get(task["status"], 0) + 1
+        assessments = _assessments(store, workspace, conditions, finished, _for_guide)
     out, frontier, gaps, unassessed, to_reassess = [], [], [], [], []
     for item in sorted(conditions, key=lambda c: (c["created_at"], c["id"])):
         live = item["status"] == "open" and statuses.get(item["goal_id"]) not in DONE
@@ -2178,9 +2255,11 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None):
         if live and item["condition"] == "unknown":
             unassessed.append(item["id"])
         since = []
-        if live and finished[item["id"]]:
-            assessed = _assessed_at(store, workspace, item)
-            since = [id for at, id in sorted(finished[item["id"]]) if at > assessed]
+        if _for_guide or (live and finished[item["id"]]):
+            assessed, evidence = assessments[item["id"]]
+            if live and finished[item["id"]]:
+                assessed = normalize_now(assessed)
+                since = [id for at, id in sorted(finished[item["id"]]) if at > assessed]
         if since:
             to_reassess.append(item["id"])
         out.append(
@@ -2195,7 +2274,8 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None):
                 "frontier": on_frontier,
                 "advancing": advancing[item["id"]],
                 **({"finished_since_assessed": since} if since else {}),
-                "evidence": [n["text"] for n in item["notes"][-3:]],
+                **({"version": item["version"], **evidence} if _for_guide else
+                   {"evidence": [n["text"] for n in item["notes"][-3:]]}),
             }
         )
     lean = {k: goal[k] for k in ("id", "title", "status")} if goal and in_scope(goal, scope) else None
@@ -2427,7 +2507,7 @@ def outcomes(store, workspace, goal_id=None, *, owner, now=None):
     """
     now = normalize_now(now)
     with store.read_snapshot():
-        exp = explore(store, workspace, goal_id, now=now)
+        exp = explore(store, workspace, goal_id, now=now, _for_guide=True)
         if goal_id is None:
             goals = store._rows(workspace, kind="goal", status=["open"]) if _usable(store) else []
         else:
@@ -2448,36 +2528,18 @@ def outcomes(store, workspace, goal_id=None, *, owner, now=None):
 
 def _outcome(store, workspace, raw, conditions, parents, owner, now):
     from .coordination import open_question
-    from .paths import PATH, path_brief
+    from .paths import PATH, path_brief, pending_review, reviewable
 
     goal_id = raw["id"]
     goal = {k: raw[k] for k in ("id", "title", "version", "status", "archived", "measure")}
     pin = raw["metadata"].get("daymark.bottleneck")
     pin = pin if isinstance(pin, dict) else {}
     reason = pin.get("reason")
-    details = _fetch(store, workspace, (c["id"] for c in conditions),
-                     fields=("version", "metadata", "notes"))
     for c in conditions:
-        detail = details[c["id"]]
-        c["version"] = detail["version"]
         c["pinned"] = pin.get("condition_id") == c["id"]
         if c["pinned"] and isinstance(reason, str):
             c["pin_reason"] = reason
         c["paths"] = [t["id"] for t in c.pop("advancing")]
-        refs = detail["metadata"].get("daymark.evidence_refs")
-        marker = detail["metadata"].get("daymark.assessment")
-        c["assessment_version"] = None
-        c["evidence"] = []
-        if (isinstance(marker, dict) and type(marker.get("version")) is int
-                and 1 <= marker["version"] <= c["version"] and marker.get("state") == c["state"]):
-            c["assessment_version"] = marker["version"]
-            index = marker.get("note")
-            if type(index) is int and 1 <= index <= len(detail["notes"]):
-                c["evidence"] = [detail["notes"][index - 1]["text"][:240]]
-            if marker.get("references") is not True:
-                refs = None
-        if isinstance(refs, list):
-            c["evidence_refs"] = [r for r in refs if isinstance(r, str) and r.strip()]
     items = _fetch(store, workspace, (i for c in conditions for i in c["paths"]))
     projects = _fetch(store, workspace, (t["project_id"] for t in items.values()
                                         if t["project_id"]), fields=("id", "assignee_id"))
@@ -2490,6 +2552,9 @@ def _outcome(store, workspace, raw, conditions, parents, owner, now):
             t, now, owner, blocked=bool(blockers), has_children=key in parents,
         ))
         question = open_question(t)
+        stale_review = pending_review(t) and not reviewable(t)
+        if stale_review:
+            question = None
         # Ignore extensions and malformed content on ordinary tasks.
         if question is not None:
             question = {k: v for k in ("to", "by", "id", "text")
@@ -2503,7 +2568,7 @@ def _outcome(store, workspace, raw, conditions, parents, owner, now):
                                  "delegate_id", "assignee_id", "estimate_minutes", "waiting_on")},
             "owner": actor if isinstance(actor, str) else None, "holder": claim_holder(t, now),
             "ready": not held, "held_by": held, "blockers": blockers, "question": question,
-            "path": brief, "invalid_path": PATH in t["metadata"] and brief is None,
+            "path": brief, "invalid_path": stale_review or (PATH in t["metadata"] and brief is None),
             "source": "{system}:{kind}:{id}".format(**origin) if origin else None,
         })
     return {

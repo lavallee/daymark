@@ -201,10 +201,15 @@ Check existing work first. `link TASK CONDITION --if-version N` preserves
 other links. `path CONDITION TITLE --test T --stop S --reviewer WHO` proposes
 a test for acceptance. Add a registered `--delegate ACTOR` or a unique
 `--source system:kind:id` as appropriate. The source is a reference only.
+Guard either `path` or `link` with `--if-condition-version N` when acting
+on a displayed condition. MCP calls use `condition_version`.
 
 After acceptance, `report TASK supports|against|inconclusive --evidence T
 --ref REF --if-version N` hands a result to a different participant.
 The reviewer reads `inbox` and uses `answer TASK --if-question KEY --choice N`.
+Add `--if-version N` to check the task version too. During review, add
+context as notes. The reporter can `cancel TASK` to withdraw the request.
+The report stays in the record without a review.
 Only 1 continues. Change course (2), Stop (3) or text alone holds work for
 the reporter. No relay or grant is allowed. Compare the claims and record
 the separate judgment with `assess CONDITION STATE --if-version N --evidence T
