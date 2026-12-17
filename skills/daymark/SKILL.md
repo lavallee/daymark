@@ -231,11 +231,13 @@ context as notes. The reporter can `cancel TASK` to withdraw the request.
 The report stays in the record without a review.
 Only 1 continues. Change course (2), Stop (3) or text alone holds work for
 the reporter. No relay or grant is allowed. Compare the claims and record
-the separate judgment with `assess CONDITION STATE --if-version N --evidence T
---ref REF` using the condition version. Repeat `--ref` to cite multiple sources. Finishing a task never marks a condition met. `daymark explore GOAL` shows what must be true and what is stuck. Add `--scope NAME` to name only conditions and linked work in that scope. Work elsewhere can still keep a condition blocked or cover its next step.
+the separate judgment with `assess CONDITION STATE --if-version N --if-evidence TOKEN
+--evidence T --ref REF`. Use `version` and `evidence_token` together from
+the same condition in `guide GOAL --json`. If the evidence changed, read it again. Repeat `--ref` to cite multiple sources. Finishing a task never marks a condition met. `daymark explore GOAL` shows what must be true and what is stuck. Add `--scope NAME` to name only conditions and linked work in that scope. Work elsewhere can still keep a condition blocked or cover its next step.
 
-Add `--json` for structured output and `--op NAME` to make a write safe to
-retry. If a remote write reports an uncertain result, keep its command and flags and reuse the returned `error.operation_id` as `--op`. Exit status 3 is not found, 4 is a conflict (re-read, then decide),
+Add `--json` for structured output. Retry `receive` with the original return
+and pins without `--op`. When a command accepts `--op NAME`, keep it for retries.
+If such a remote write reports an uncertain result, keep its command and flags and reuse the returned `error.operation_id` as `--op`. Exit status 3 is not found, 4 is a conflict (re-read, then decide),
 5 is an invalid request with the broken rule on standard error.
 
 
@@ -256,8 +258,9 @@ A sparse restore can leave the current record without its latest event.
 If `undo` reports missing history, inspect the record and recover its native
 events before reverting it.
 
-With MCP, call `daymark_prime` first. Each write tool takes `op`: keep it
-for retries of that same write. Read `structuredContent.id` from a successful
+With MCP, call `daymark_prime` first. For `assess` pass `expected_version` and
+the condition's `evidence_token` as `review_token`. Repeat `receive` without
+`op`. Keep the same `op` for retries of other writes. Read `structuredContent.id` from a successful
 write on protocol revision 2025-06-18 or newer.
 
 To select work from an agent queue, use `daymark --as WORKER take`, optionally

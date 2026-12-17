@@ -63,10 +63,16 @@ def offered(item, brief, origin):
     return {**_HEADER, "type": _PREFIX + "offered", "source": origin, "id": key, "data": data}
 
 
-def _unique(pairs):
+def unique_fields(pairs):
+    """Reject shadowed JSON fields at every depth, including the surrounding transport."""
     result = dict(pairs)
-    _require(len(result) == len(pairs))
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON field")
     return result
+
+
+def return_key(record):
+    return "return-" + _digest([record["source"], record["id"]])
 
 
 def receipt(fields):
@@ -92,7 +98,7 @@ def returned(raw, *, origin, runner):
             _require(len(raw) <= LIMIT)
             raw = raw.decode("utf-8")
         _require(isinstance(raw, str) and len(raw.encode("utf-8")) <= LIMIT)
-        event = json.loads(raw, object_pairs_hook=_unique)
+        event = json.loads(raw, object_pairs_hook=unique_fields)
     except (ValueError, TypeError, RecursionError, OverflowError):
         raise DomainError("invalid", "Use one UTF-8 work exchange v1 return") from None
     _require(isinstance(event, dict) and event.keys() == {*_HEADER, "source", "type", "id", "data"})
@@ -109,4 +115,4 @@ def returned(raw, *, origin, runner):
                       **{k: data[k] for k in ("jobId", "offerId", "offerSource", "status")}})
     if record["source"] != runner or record["offerSource"] != origin:
         raise DomainError("conflict", "Return does not match the configured coordinator and runner")
-    return event, record, "return-" + _digest([record["source"], record["id"]])
+    return event, record, return_key(record)

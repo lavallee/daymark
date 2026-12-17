@@ -173,7 +173,8 @@ configured separately.
 | `daymark_remember` | `{"text":"Readings use metric units","op":"remember-units-01"}` | Keep a fact across sessions. A task-specific update belongs in a note. |
 | `daymark_act` | `{"action":"intake","text":"Sample idea","project":"P","source":"chat:70:5","set":["channel=chat","received_at=2030-05-01T09:30:00Z"],"op":"capture-chat-70-5"}` | Capture into a project's triage queue. `source` reads in place of the ID later; `set` is provenance kept with the capture (`KEY=VALUE` pairs). Repeat the same call with the same `op` after a lost reply. |
 
-Every write accepts `op`. Generate a distinct operation ID for each new
+Exception for `receive`. Retry with the same event and pins, omitting `op`.
+For other writes generate a distinct operation ID for each new
 intent. Reuse that ID on the *same* request after a timeout, disconnection or
 server restart. A successful replay returns the original operation's result,
 including its original version. Read `show` for the latest state. For an edit
@@ -373,7 +374,8 @@ whose action is prohibited receives `forbidden` (HTTP 403). The bridge
 reports these codes without copying credentials or HTTP response bodies.
 
 When the HTTP service loses a write response, it may already have committed
-the change. The error carries the operation ID in its text and in
+the change. Repeat `receive` with its original event and arguments, without
+`op`. For other writes the error carries the operation ID in its text and in
 `structuredContent.error.operation_id`. Repeat the original arguments with
 that value as `op`. If the caller omitted `op`, the HTTP bridge generated one
 before sending the write. Choose your own key before submission when the
@@ -474,7 +476,11 @@ tokens with the values you actually read. Use a new `op` for a new decision.
 | Propose a path | `{"action":"path","id":"cover","text":"Check small totals","test":"Try 5 through 7","stop":"Any gap","recipient":"reader","op":"path-1"}` |
 | Report an observation | `{"action":"report","id":"sample","signal":"against","evidence":"7 is missing","ref":"check:edge:7","expected_version":3,"op":"result-1"}` |
 | Reply as reviewer | `{"action":"answer","id":"sample","choice":2,"text":"Check 8 through 10","question_key":"KEY","op":"reply-1"}` |
-| Assess separately | `{"action":"assess","id":"cover","state":"unmet","text":"The cutoff 5 fails","set":["check:edge:7"],"expected_version":1,"op":"verdict-1"}` |
+| Assess separately | `{"action":"assess","id":"cover","state":"unmet","text":"The cutoff 5 fails","set":["check:edge:7"],"expected_version":1,"review_token":"EVIDENCE_TOKEN","op":"verdict-1"}` |
+
+For `assess`, put the condition's `evidence_token` in `review_token` and its
+`version` in `expected_version`. Use the same `guide` read for both values.
+On a conflict, read the linked evidence again before issuing a new judgment.
 
 `condition` accepts a `set` of prerequisite IDs. `path` takes optional
 `delegate`, `project`, `minutes` and `source`. It creates a proposal. A

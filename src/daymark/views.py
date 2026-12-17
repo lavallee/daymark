@@ -510,10 +510,17 @@ def _worker_candidates(store, workspace, claimant, items):
 
     directory = Directory(store, workspace)
     worker = None
+    projects = {}
     for item in items:
         if paths.PATH not in item["metadata"]:
             yield item
             continue
+        if project_id := item["project_id"]:
+            if project_id not in projects:
+                projects[project_id] = store.get(workspace, project_id)
+            project = projects[project_id]
+            if project["managed_by"] or project["archived"] or project["status"] not in ("open", "waiting"):
+                continue
         brief = paths.path_brief(item)
         worker = worker or directory.names(claimant)
         if brief and paths.can_work(directory, worker, brief, item["delegate_id"]):
@@ -531,7 +538,7 @@ def _read_ready(store, workspace, now, owner, next_move, scope, *, limit, brief=
             return []
         with store._transaction(write=False):
             blocked, containers = _readiness_links(store, workspace)
-            fields = _READY_FIELDS + (("metadata", "delegate_id") if claimant is not None else ())
+            fields = _READY_FIELDS + (("metadata", "delegate_id", "project_id") if claimant is not None else ())
             items = _task_fields(
                 store, workspace, ("open",), fields, next_move=next_move, scope=scope, context=context, project=project
             )
@@ -1318,6 +1325,69 @@ def resume_effects(item, now):
     }}
 
 
+def _task_trail(store, workspace, item):
+    """Walk back from the live task only as far as local history can prove."""
+    expected = canonical(item)
+    for action, op, before, after in store._entity_history(
+        workspace, item["id"], "e.action,e.operation_id,e.before_data,e.after_data", -1
+    ):
+        if not before or not store._same_materialized_state(after, expected):
+            break
+        yield action, op, before, after
+        expected = before
+
+
+def accepted_check(store, workspace, item, brief):
+    """An open task with imported metadata alone cannot authorize a runner handoff."""
+    from .paths import path_brief
+
+    for action, _, before, after in _task_trail(store, workspace, item):
+        if action == "accept":
+            original = json.loads(after)
+            terms = path_brief(original)
+            return (json.loads(before)["status"] == "proposed" and original["status"] == "open"
+                    and all(original.get(k) == item[k] for k in (
+                        "title", "project_id", "advances", "delegate_id",
+                    )) and bool(terms)
+                    and all(terms[k] == brief[k] for k in ("test", "stop", "reviewer")))
+    return False
+
+
+def _receipt_check(store, workspace, item):
+    """Bind an imported observation to the recorded batch for this task.
+
+    This establishes what this store recorded, never the truth of the claim,
+    authenticity of the sender or the reviewer's subsequent decision.
+    """
+    from . import exchange, paths
+
+    brief = paths.path_brief(item)
+    report = (brief or {}).get("report", {})
+    if "receipt" not in report:
+        return {}
+    base = exchange.return_key(report["receipt"])
+    saved = store.receipt(workspace, base) or {}
+    rows = saved.get("results")
+    if not saved.get("committed") or not isinstance(rows, list) or len(rows) != 3:
+        return {"receipt_verified": False}
+    for i, action in enumerate(("note", "release", "update")):
+        row = rows[i]
+        if (not isinstance(row, dict) or not row.get("ok")
+                or row.get("operation_id") != f"{base}:{i}:{action}"
+                or not isinstance(row.get("result"), dict) or row["result"].get("id") != item["id"]):
+            return {"receipt_verified": False}
+    last = rows[-1]
+    original = last["result"]
+    expected = {k: v for k, v in report.items() if k not in ("answer", "withdrawn_by")}
+    if (paths.path_brief(original) != {**brief, "report": expected}
+            or original.get("title") != item["title"]):
+        return {"receipt_verified": False}
+    for action, op, _, after in _task_trail(store, workspace, item):
+        if op == last["operation_id"]:
+            return {"receipt_verified": action == "update" and after == canonical(original)}
+    return {"receipt_verified": False}
+
+
 def context(store, workspace, id, *, history=10, now=None, owner=None, actor=None):
     """One entity with what surrounds it: blockers, dependents, children, reminders, history."""
     now = normalize_now(now)
@@ -1349,6 +1419,7 @@ def context(store, workspace, id, *, history=10, now=None, owner=None, actor=Non
                if actor is not None and item["status"] == "proposed" else {}),
             "entity": item,
             "review_token": store._review_token(workspace, id),
+            **(_receipt_check(store, workspace, item) if item["kind"] == "task" else {}),
             **readiness,
             **move_info,
             **resume_effects(item, now),
@@ -2174,6 +2245,9 @@ def _assessment(store, item, events, live):
             return hashlib.sha256(request.encode()).hexdigest() == receipt
 
         supplied = digest and matches(metadata=metadata)
+        if (not supplied and digest and isinstance(marker, dict) and "evidence_token" in marker
+                and marker.get("version") == version):
+            supplied = matches(metadata=metadata, evidence_token=marker["evidence_token"])
         if not supplied and not (digest and matches()):
             if before["condition"] != after["condition"] or (
                 action == "undo" and before.get("metadata") != metadata
@@ -2210,7 +2284,7 @@ def _assessment(store, item, events, live):
     return item["created_at"], empty
 
 
-def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=False):
+def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=False, _commitments=False):
     """Conditions and the work moving them, for one goal or the whole workspace.
 
     A condition is on the **frontier** when it is not met and everything it
@@ -2232,14 +2306,14 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=
                 raise DomainError("invalid", "Explore starts from a goal")
         conditions = [
             c
-            for c in store._rows(workspace, kind="condition")
+            for c in store._rows(workspace, kind="condition", include_archived=_commitments)
             if (goal_id is None or c["goal_id"] == goal_id) and in_scope(c, scope)
         ]
         requires = {c["id"]: list(c["depends_on"]) for c in conditions}
         links = {id for refs in requires.values() for id in refs} | {c["goal_id"] for c in conditions}
         statuses, visible = _explore_refs(store, workspace, links, scope)
         advancing = {c["id"]: [] for c in conditions}
-        from .paths import PATH, report_time
+        from .paths import PATH, pending_review, report_time
 
         finished = {c["id"]: [] for c in conditions}
         reported = {c["id"]: [] for c in conditions}
@@ -2248,14 +2322,19 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=
             rows = store.db.execute(
                 "SELECT r.target_id,e.data FROM daymark_refs r JOIN daymark_entities e ON "
                 "e.workspace=r.workspace AND e.id=r.source_id WHERE r.workspace=? AND "
-                "r.field='advances' AND e.archived=0 AND r.target_id IN ({}) ORDER BY e.id".format(
+                "r.field='advances' AND (e.archived=0 OR ?) AND r.target_id IN ({}) ORDER BY e.id".format(
                     ",".join("?" * len(chunk))
-                ), (workspace, *chunk),
+                ), (workspace, _for_guide, *chunk),
             )
             for target, data in rows:
                 task = json.loads(data)
-                if task.get("bank"):
-                    continue  # Banked work is not moving the condition.
+                if task.get("bank") or task["archived"]:
+                    # Shelving a path never retracts evidence or frees a live
+                    # reservation. Leave ordinary exploration unchanged.
+                    signal = _for_guide and PATH in task["metadata"] and report_time(task)
+                    held = _commitments and (claim_holder(task, now) or pending_review(task))
+                    if not (signal or held):
+                        continue
                 if in_scope(task, scope):
                     advancing[target].append({key: task[key] for key in ("id", "title", "status")})
                     if task["status"] == "completed" and task["completed_at"]:
@@ -2268,7 +2347,7 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=
         assessments = _assessments(store, workspace, conditions, finished, _for_guide)
     out, frontier, gaps, unassessed, to_reassess = [], [], [], [], []
     for item in sorted(conditions, key=lambda c: (c["created_at"], c["id"])):
-        live = item["status"] == "open" and statuses.get(item["goal_id"]) not in DONE
+        live = not item["archived"] and item["status"] == "open" and statuses.get(item["goal_id"]) not in DONE
         waiting_on = [r for r in requires[item["id"]] if statuses.get(r) not in DONE]
         on_frontier = live and not waiting_on
         # A proposed move counts: someone has already suggested what to do here.
@@ -2303,7 +2382,7 @@ def explore(store, workspace, goal_id=None, *, now=None, scope=None, _for_guide=
             {
                 "id": item["id"],
                 "title": item["title"],
-                "state": "dropped" if item["status"] == "cancelled" else item["condition"],
+                "state": "dropped" if item["archived"] or item["status"] == "cancelled" else item["condition"],
                 "goal_id": item["goal_id"] if item["goal_id"] in visible else None,
                 "requires": [id for id in dependencies if id in visible],
                 "waiting_on": [id for id in waiting_on if id in visible],
@@ -2537,7 +2616,7 @@ def _unlinked_work(store, workspace, goal_id, linked):
     return sorted(tasks.values(), key=lambda t: (t["priority"] or 5, t["id"]))
 
 
-def outcomes(store, workspace, goal_id=None, *, owner, now=None):
+def outcomes(store, workspace, goal_id=None, *, owner, now=None, commitments=False):
     """One snapshot and one clock for one goal or all open goals.
 
     Join exploration to the complete set of linked tasks. A ready page can
@@ -2545,7 +2624,7 @@ def outcomes(store, workspace, goal_id=None, *, owner, now=None):
     """
     now = normalize_now(now)
     with store.read_snapshot():
-        exp = explore(store, workspace, goal_id, now=now, _for_guide=True)
+        exp = explore(store, workspace, goal_id, now=now, _for_guide=True, _commitments=commitments)
         if goal_id is None:
             goals = store._rows(workspace, kind="goal", status=["open"]) if _usable(store) else []
         else:
@@ -2577,6 +2656,7 @@ def _outcome(store, workspace, raw, conditions, parents, owner, now):
     pin = pin if isinstance(pin, dict) else {}
     reason = pin.get("reason")
     for c in conditions:
+        c["evidence_token"] = store._evidence_token(workspace, c["id"])
         c["pinned"] = pin.get("condition_id") == c["id"]
         if c["pinned"] and isinstance(reason, str):
             c["pin_reason"] = reason
@@ -2610,11 +2690,13 @@ def _outcome(store, workspace, raw, conditions, parents, owner, now):
             **{k: t[k] for k in ("id", "title", "status", "version", "priority", "next_move",
                                  "delegate_id", "assignee_id", "estimate_minutes", "waiting_on")},
             "owner": actor if isinstance(actor, str) else None, "holder": claim_holder(t, now),
-            "ready": not held, "held_by": held, "blockers": blockers, "question": question,
+            "ready": not held and not t.get("bank"), "held_by": held, "blockers": blockers, "question": question,
+            **({"shelved": True} if t["archived"] or t.get("bank") else {}),
             "managed_by": (project or {}).get("managed_by"),
             "project_closed": bool(project and (project["archived"] or project["status"] not in ("open", "waiting"))),
             "review_blocked": review_blocked, "review_resumed": resumed(t, brief),
             "path": brief, "invalid_path": stale_review or (PATH in t["metadata"] and brief is None),
+            **_receipt_check(store, workspace, t),
             "source": "{system}:{kind}:{id}".format(**origin) if origin else None,
         })
     return {

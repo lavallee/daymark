@@ -37,13 +37,27 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
   `GET /v1/work/offer` and `POST /v1/work/receive`.
   See [the walkthrough](docs/outcome-paths.md).
 
+- Preserve outstanding reviews and live claims on shelved work and flag
+  new contrary reports before suggesting confirmation. The team queue
+  and `take` skip paths in closed or externally managed projects.
+- Pin runner handoffs to locally accepted terms. `receipt_verified`
+  distinguishes an observation recorded on this task from a copied or
+  edited projection. A retry of `receive` uses the original event and pins.
+- Guard preparation and obviation retries and preserve revocation when
+  an embedded caller retries a standing grant with the same operation ID.
+
 ### Before upgrading
 
+- `prepare` now creates up to 100 proposals atomically. Old unkeyed grant
+  calls have no retry receipt. Use a fresh grant ID after revocation.
+  Reject surrounding whitespace on grantees to avoid changing identities.
 - The stored schema is unchanged. The new conventions use optional metadata
   on ordinary tasks and conditions. Upgrade all clients participating in
   path reviews together. An older embedded store or an import can bypass the
   review convention. Actor names in an embedded workspace require trust.
-- `assess` accepts repeated `--ref` and an optional `--if-version`. New
+- Use `--if-evidence` with `--if-version` from one `guide GOAL --json`
+  read to guard the full judgment when evidence can change concurrently.
+  `assess` also accepts repeated `--ref` and a version alone. New
   assessments record their version. A later note or title edit no longer
   consumes a request to reassess finished work. The guide matches earlier
   judgments to stored receipts and omits evidence of uncertain origin.

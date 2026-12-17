@@ -132,6 +132,10 @@ work withdrawn. All six end this attempt. Progress stays local.
    ignoring key order and JSON encoding differences. Changed content under
    the same identity conflicts. A committed retry can recover a receipt
    after expiry without starting work or applying a result again.
+   A file transport can additionally require byte-for-byte approval. Keep
+   the approved original. If a retry has an equivalent encoding, compare
+   decoded objects and recover the original return using the retained bytes.
+   Never replace an approved file or approve a second launch for a retry.
 4. The coordinator verifies the pinned runner, offer pair and still-live
    assignment before recording a new return. Atomically record the receipt
    and review request and relinquish the claim. Hold late, conflicting or
@@ -202,6 +206,12 @@ worker and workspace. [MCP](mcp.md#shared-outcomes) offers the same actions.
 The authenticated API wraps the event for transport. The files themselves
 are ordinary UTF-8 JSON.
 
+`offer` checks local history for acceptance of this task's title, project,
+linked conditions, delegate, test, stop rule and reviewer. An ordinary
+open task with copied metadata is insufficient. Missing history or
+changed terms require a fresh proposal and acceptance. The operator must
+still review the exact fields for disclosure and authorize each delivery.
+
 `offer` is a projection of a specific version. It does not create a
 dispatch ledger, bind a particular runner or grant permission to execute.
 Save a private assignment record when you authorize delivery. Reserve a
@@ -209,3 +219,10 @@ fresh lease for a different run. Notes or edits can invalidate the
 version. Reconcile stale work before replacement and explicitly cancel an
 already dispatched job through its runner. A condition assessed during a
 run can still receive evidence from an unchanged live reservation.
+
+On a returned path, `guide` and `show` expose `receipt_verified`. True means
+the projected observation matches the batch recorded for that task and
+its local history. It says nothing about sender authentication, the
+artifact's correctness or anyone's judgment. Treat missing or false values
+as unverified. Imported text cannot issue mentions through the generated
+note. The original report and direct review keep the exact strings.

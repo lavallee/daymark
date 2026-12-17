@@ -228,7 +228,7 @@ def bank_text(items, now=None) -> str:
     return "\n".join(lines) if lines else "Nothing banked here."
 
 
-def _path_lines(path):
+def _path_lines(path, *, receipt_verified=False):
     """The proposal terms and most recent exchange. Do not dereference a reported source."""
     out = [
         f"Test: {path['test']}", f"Change course if: {path['stop']}",
@@ -237,6 +237,8 @@ def _path_lines(path):
     if report := path.get("report"):
         out.append(f"{report['signal']} · {report['by']}: {report['evidence']} [{report['ref']}]")
         if receipt := report.get("receipt"):
+            if not receipt_verified:
+                out.append("Unverified return · check the original assignment and receipt.")
             out.append(f"Runner receipt: {receipt['source']} {receipt['id']}")
             out.append(f"Original offer: {receipt['offerSource']} {receipt['offerId']}")
         if answer := report.get("answer"):
@@ -307,6 +309,8 @@ def guide_text(view: dict) -> str:
         if c["waiting_on"]:
             what += "  needs " + ", ".join(c["waiting_on"])
         out.append(what)
+        if c.get("evidence_token"):
+            out.append(f"  Assess with --if-version {c['version']} --if-evidence {c['evidence_token']}")
         for evidence in c["evidence"] + c.get("evidence_refs", []):
             out.append("  Evidence · " + evidence)
         for key in c["paths"]:
@@ -316,6 +320,8 @@ def guide_text(view: dict) -> str:
                 continue
             shown.add(key)
             details = [row["status"], "v" + str(row["version"])]
+            if row.get("shelved"):
+                details.append("shelved")
             if row["owner"]:
                 details.append(row["owner"])
             if row["blockers"]:
@@ -324,7 +330,7 @@ def guide_text(view: dict) -> str:
             if row.get("source"):
                 out.append("    source " + row["source"])
             if row["path"]:
-                out.extend("    " + line for line in _path_lines(row["path"]))
+                out.extend("    " + line for line in _path_lines(row["path"], receipt_verified=row.get("receipt_verified")))
             q = row["question"]
             report = (row["path"] or {}).get("report")
             if q and (not report or report["question_id"] != q.get("id")):
@@ -918,7 +924,7 @@ def show_text(ctx: dict, now=None, *, workspace=None, mcp=False) -> str:
     from .paths import path_brief
 
     if path := path_brief(item):
-        out.extend(_path_lines(path))
+        out.extend(_path_lines(path, receipt_verified=ctx.get("receipt_verified")))
     if item.get("status") == "proposed":
         out.append(_decision_line(ctx))
     if ctx.get("review_token"):
@@ -1598,7 +1604,8 @@ MCP_GUIDE = (
     "It proposes a task. Check show before deciding. report takes id=TASK signal=supports|against|inconclusive "
     "evidence ref expected_version. Guard link/path with condition_version. The reviewer answers with question_key "
     "and optional expected_version. Only choice 1 continues. Others pause. "
-    "assess takes id=CONDITION state text and optional set of evidence references and expected_version.\n"
+    "assess takes id=CONDITION state text and optional set of evidence references. "
+    "Use expected_version and review_token=the condition's evidence_token from guide.\n"
     "Use Daymark for the person's request\n"
     '• Keep a named scope on the first read. Use find with source and scope for an exact match. '
     'daymark_prime takes scope. For studio '
@@ -1622,7 +1629,8 @@ MCP_GUIDE = (
     'matters.\n'
     '• daymark_act supports wait with on, remind with when and recipient (default local '
     'recording), take or claim for shared work, release with a handoff note, and done after '
-    'completion. Give each intent a fresh op. An identical retry returns the original result. '
+    'completion. Give each intent a fresh op except receive, which reuses its return. '
+    'An identical retry returns the original result. '
     'Use show for the current holder or status. Guard reviewed edits and '
     'decisions with the review_token returned by show. For done or release from an earlier '
     'claim, pass its reviewed version as expected_version.\n'
@@ -1691,7 +1699,8 @@ Commands (add --json to any for structured output)
       optional --if-version N. Only choice 1 continues. Other replies hold work. The reporter can cancel to withdraw.
   daymark explore [GOAL] [--scope NAME]   what must be true for a goal, what is next, what is stuck
   daymark condition "..." --goal G  record such a condition. Add --requires ID for a prerequisite.
-  daymark assess ID STATE [--evidence T] [--ref REF] [--if-version N]   judge a condition separately
+  daymark assess ID STATE [--evidence T] [--ref REF] [--if-version N] [--if-evidence TOKEN]
+    Judge separately. Use version and evidence_token together from guide GOAL --json.
       Plan backward: conditions are states of the world; give each next one a task with
       --advances ID; after that work finishes, reassess what explore lists to reassess.
   daymark advise [--context ID] [--set shortlist.size=3]   show picks and the count held back
@@ -1721,7 +1730,8 @@ Commands (add --json to any for structured output)
     Person tasks use ID or exact name ignoring case, with the project lead as fallback for unassigned tasks.
   daymark digest --for PERSON       what needs a person and what changed since they marked it seen
   daymark seen --for PERSON [--through CURSOR]   mark the digest read; it never moves back
-  If a remote write is uncertain, repeat the same command and flags with the returned --op.
+  Retry receive with the same return and pins, without --op.
+  For other uncertain remote writes, repeat the same command and flags with the returned --op.
   daymark done ID [--note TEXT] [--if-version N]   complete (a repeating task spawns its next)
   daymark skip ID                   pass over one live recurring round (cancel ID for one-off work)
   daymark wait ID --on WHO [--until D] / resume ID   review reminders with show; pass --if-review TOKEN for a delayed reply

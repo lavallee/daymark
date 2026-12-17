@@ -50,6 +50,8 @@ def _path_action(task, viewer, deciders):
         return "wait", task["holder"], "Another participant holds a live claim."
     if not task["ready"]:
         return "wait", owner, "The start or next occurrence has not arrived."
+    if task["next_move"] in ("person", "answer"):
+        return "person", owner, "The next move calls for a person or an answer."
     if report:
         if report.get("withdrawn_by"):
             return "revisit", owner, "The prior report was withdrawn. Review the test before starting another round."
@@ -63,8 +65,6 @@ def _path_action(task, viewer, deciders):
         if answer.get("choice") == 2:
             return "revisit", owner, "The reviewer advised changing course. Compare a different test."
         return "revisit", owner, "Read the review, then record what changes or what to test next."
-    if task["next_move"] in ("person", "answer"):
-        return "person", owner, "The next move calls for a person or an answer."
     if not owner:
         return "assign", None, "Name a worker or claim the ready task before starting."
     if path:
@@ -129,9 +129,8 @@ def _moves(snapshot, actor, names, deciders):
             paths = [tasks[i] for i in c["paths"]]
             new_reports = set(c.get("reports_since_assessed", []))
             finished = set(c.get("finished_since_assessed", []))
-            fresh = finished | {t["id"] for t in paths if t["id"] in new_reports
-                                and t["status"] in ("completed", "cancelled")}
-            active = [t for t in paths if t["status"] in ("open", "waiting", "proposed")]
+            active = [t for t in paths if not t.get("shelved") and t["status"] in ("open", "waiting", "proposed")]
+            fresh = finished | (new_reports - {t["id"] for t in active})
             signals = {
                 ((t["path"] or {}).get("report") or {}).get("signal")
                 for t in paths

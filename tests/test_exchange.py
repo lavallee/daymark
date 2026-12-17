@@ -286,3 +286,139 @@ def test_ingress_rejects_substitution_and_ambiguous_requests_before_side_effects
                                      "expected_version": guard["expected_version"], "by": RUNNER,
                                      "text": json.dumps(event), "op": "manual"})
     assert worker.get("tiles") == before
+
+
+@pytest.mark.parametrize("key", ["summary", "jobId", "reference"])
+def test_runner_text_cannot_request_work(team, key):
+    worker, guard = team
+    at = worker.engine.head(worker.workspace)
+    mention = "@unrelated please review"
+    event = returned(worker.offer("tiles", **guard), **{key: mention})
+    item = worker.receive("tiles", event, runner=RUNNER, **guard)
+    assert mention in json.dumps(item["metadata"]["daymark.path"])
+    assert worker.inbox("unrelated", after=at)["mentions"] == []
+    assert worker.inbox("reviewer")["to_answer"]
+    worker.note("tiles", mention)
+    assert len(worker.inbox("unrelated", after=at)["mentions"]) == 1
+
+
+def test_return_provenance_is_bound_to_this_task_and_recorded_report(team):
+    worker, guard = team
+    event = returned(worker.offer("tiles", **guard))
+    worker.receive("tiles", event, runner=RUNNER, **guard)
+    reviewer = Tasks(worker.engine, worker.workspace, actor="reviewer")
+    key = reviewer.inbox()["to_answer"][0]["key"]
+    reviewed = reviewer.answer("tiles", choice=3, question_key=key)
+    worker.add("Comparison", id="copy", advances=["cases"], metadata=reviewed["metadata"])
+    assert worker.show("tiles")["receipt_verified"]
+    assert not worker.show("copy")["receipt_verified"]
+    from daymark.render import guide_text, show_text
+
+    assert "Unverified return" in show_text(worker.show("copy"))
+    assert "Unverified return" not in show_text(worker.show("tiles"))
+    assert guide_text(worker.guide("goal")).count("Unverified return") == 1
+    rows = worker.guide("goal")["paths"]
+    assert {t["id"]: t["receipt_verified"] for t in rows} == {"tiles": True, "copy": False}
+    fields = reviewed["metadata"]
+    fields["daymark.path"]["report"]["receipt"]["status"] = "failed"
+    worker.edit("tiles", metadata=fields)
+    assert not worker.show("tiles")["receipt_verified"]
+
+
+@pytest.mark.parametrize("rewrite", ["create", "title", "test", "reuse"])
+def test_offer_requires_original_accepted_terms(team, rewrite):
+    worker, _ = team
+    task = worker.get("tiles")
+    if rewrite in ("create", "reuse"):
+        work = "other"
+        if rewrite == "reuse":
+            worker.engine.execute(worker.workspace, "del", "delete", {"id": "tiles"}, task["version"])
+            work = "tiles"
+        worker.add(task["title"], id=work, advances=["cases"], move="agent", metadata=task["metadata"])
+        signed = worker.claim(work)
+    else:
+        work = "tiles"
+        terms = task["metadata"]
+        terms["daymark.path"]["test"] = "A different test"
+        signed = worker.edit(work, **({"title": "Different title"} if rewrite == "title" else {"metadata": terms}))
+    with pytest.raises(DomainError) as error:
+        worker.offer(work, origin=ORIGIN, expected_version=signed["version"])
+    assert error.value.code == "conflict"
+
+
+def test_return_lock_includes_the_original_reservation(tmp_path, monkeypatch):
+    import sqlite3
+
+    path = tmp_path / "replace.db"
+    with closing(Store(path)) as primary, closing(Store(path)) as second:
+        worker = prepare(primary)
+        peer = Tasks(second, worker.workspace, actor="worker")
+        second.db.execute("PRAGMA busy_timeout=10")
+        version = worker.join("goal")["version"]
+        guard = {"origin": ORIGIN, "expected_version": version}
+        event = returned(worker.offer("tiles", **guard))
+        commit = primary.batch
+
+        def replace(*args, **kwargs):
+            monkeypatch.setattr(primary, "batch", commit)
+            try:
+                second.execute(worker.workspace, "delete", "delete", {"id": "tiles"}, version)
+            except sqlite3.OperationalError as exc:
+                assert "locked" in str(exc)
+            else:
+                peer.path("cases", "Different experiment", **TERMS, reviewer="reviewer", id="tiles")
+                peer.accept("tiles")
+                peer.note("tiles", "Replacement")
+                assert peer.join("goal")["version"] == version
+            return commit(*args, **kwargs)
+
+        monkeypatch.setattr(primary, "batch", replace)
+        saved = worker.receive("tiles", event, runner=RUNNER, **guard)
+        assert saved["title"] == peer.get("tiles")["title"] == "Check tiles"
+
+
+def test_http_wrappers_refuse_duplicate_identities(team):
+    worker, guard = team
+    before = worker.get("tiles")
+    event = json.dumps(returned(worker.offer("tiles", **guard)))
+    body = {"id": "tiles", "runner": RUNNER, **guard, "event": event}
+    policy = {"key": {"workspace": worker.workspace, "principal": "worker"}}
+    with TestClient(create_app(worker.engine, policy)) as server:
+        server.headers.update({"Authorization": "Bearer key", "Content-Type": "application/json"})
+        for field in ("runner", "event", "expected_version", "origin", "id"):
+            raw = json.dumps({field: "unexpected"})[:-1] + "," + json.dumps(body)[1:]
+            assert server.post("/v1/work/receive", content=raw).status_code == 422
+        params = [("origin", RUNNER), ("id", "tiles"), *guard.items()]
+        assert server.get("/v1/work/offer", params=params).status_code == 422
+    assert worker.get("tiles") == before
+
+
+def test_mcp_stdio_rejects_duplicate_arguments(team):
+    from io import StringIO
+
+    from daymark.mcp import serve
+
+    worker, guard = team
+    before = worker.get("tiles")
+    event = returned(worker.offer("tiles", **guard))
+    act = {"action": "receive", "id": "tiles", "source": ORIGIN, "by": RUNNER,
+           "expected_version": guard["expected_version"], "text": json.dumps(event)}
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                      "params": {"name": "daymark_act", "arguments": act}})
+    for name in ("by", "source", "expected_version", "text", "arguments"):
+        duplicate = raw.replace(f'"{name}":', f'"{name}": "another", "{name}":')
+        replies = StringIO()
+        serve(worker, stdin=StringIO(duplicate), stdout=replies)
+        assert json.loads(replies.getvalue())["error"]["code"] == -32700
+    assert worker.get("tiles") == before
+
+
+@pytest.mark.parametrize("flag", ["--origin", "--runner", "--if-version", "--file"])
+def test_cli_rejects_multiple_pins(flag):
+    from daymark.cli import parser
+
+    args = ["receive", "tiles", flag, "1", "--runner", RUNNER, "--origin", ORIGIN,
+            "--file", "-", "--if-version", "3"]
+    with pytest.raises(SystemExit) as exc:
+        parser().parse_args(args)
+    assert exc.value.code != 0

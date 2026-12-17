@@ -105,8 +105,12 @@ the reporter. The reporter can record the disposition and explicitly
 resume, finish or cancel. Use `show` to read earlier rounds in the notes.
 
 Finally a participant judges the condition separately. For example,
-`daymark --as desk assess cover unmet --if-version N --evidence "7 rules
-out 5" --ref check:edge:7` uses the **condition's** displayed version.
+`daymark --as desk assess cover unmet --if-version N --if-evidence TOKEN
+--evidence "7 rules out 5" --ref check:edge:7` uses the **condition's**
+`version` and `evidence_token` from one `guide tiles --json` read. A new
+objection on another task can leave the version unchanged. The token also
+checks the linked work, goal and immediate prerequisites. On conflict read
+the new evidence before making a new judgment.
 Repeat `--ref` for a set of references. An assessment without new citations
 does not present older ones as its basis. Completing work or receiving
 an answer never marks the condition met. Even after every condition is met,

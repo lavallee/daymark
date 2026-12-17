@@ -112,6 +112,13 @@ def review_fields(brief, result):
     }
 
 
+def review_note(fields, report):
+    note = coordination.question_note(fields)
+    # A runner has no authority to address people through note mentions.
+    # Keep every original field in the report and the direct review request.
+    return note.replace("@", "＠") if report and "receipt" in report else note
+
+
 def pending_review(item):
     question = coordination.open_question(item) if item and item.get("kind") == "task" else None
     return bool(question and question.get("path_report") is True)
@@ -171,7 +178,7 @@ def report_time(item):
     report = (brief or {}).get("report")
     if not report or report.get("withdrawn_by"):
         return None
-    expected = coordination.question_note(review_fields(brief, report))
+    expected = review_note(review_fields(brief, report), report)
     number = item["metadata"][PATH].get("report_note")
     if type(number) is int and 1 <= number <= len(item["notes"]):
         note = item["notes"][number - 1]

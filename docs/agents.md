@@ -473,9 +473,11 @@ reviewer cannot be the reporter, relay a reply or grant standing authority.
 Keep the pending work intact. Add notes for new evidence. Use `--if-version N`
 on `answer` to also check for a newer task version. Only the reporter can
 withdraw a pending request with `cancel TASK`, which preserves the report.
-Use `assess CONDITION STATE --if-version N --evidence TEXT --ref REF` with
-the condition version to record the judgment separately. Repeat `--ref` as
-needed. Keep distinct operation IDs for each intent.
+Use `assess CONDITION STATE --if-version N --if-evidence TOKEN --evidence TEXT --ref REF`.
+Take `version` and `evidence_token` from the same condition in `guide GOAL --json`.
+The token checks the goal, condition, prerequisites and linked work in the
+write transaction. Reopen the evidence on a conflict. The version alone
+checks only the condition. Repeat `--ref` for multiple sources.
 
 Some planning is about what must be *true*, not what must be done. Record that
 as a condition on a goal, say how it stands, and link the work that moves it:
@@ -565,11 +567,12 @@ that is within the requested scope of work.
 
 ## Retrying safely
 
-Each write verb takes `--op NAME`. Repeating a command with the same `--op`
+Retry `receive` using the same event and pins. It takes no `--op`.
+For other writes that accept `--op NAME`, keep it for retries. Repeating a command with the same `--op`
 and the same underlying change returns the first result. A reused key on a
 different entity, action or kernel payload returns `conflict`. Daymark checks
 the original actor where event history records one. Use a fresh key for each
-new intent and a stable entity ID for assignees you expect to retry. If a remote write’s outcome is uncertain, the CLI provides the operation ID in its error details and in JSON `error.operation_id`. Repeat the same command and flags against the same workspace and credential with that ID as `--op`. A new invocation without the key starts a new write. Supply your own key before the call when the caller could lose the entire CLI output.
+new intent and a stable entity ID for assignees you expect to retry. For these operations, if a remote write’s outcome is uncertain, the CLI provides the operation ID in its error details and in JSON `error.operation_id`. Repeat the same command and flags against the same workspace and credential with that ID as `--op`. A new invocation without the key starts a new write. Supply your own key before the call when the caller could lose the entire CLI output.
 `--source system:kind:id` gives a second protection for captured items: a
 source can belong to only one entity, so capturing the same message twice is
 refused with `conflict`. Recover that record with

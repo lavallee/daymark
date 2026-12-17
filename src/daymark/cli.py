@@ -190,6 +190,13 @@ def _scope_filter(parser, help_text):
                        help="Only records with no scope")
 
 
+class _Once(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            raise argparse.ArgumentError(self, "give this option only once")
+        setattr(namespace, self.dest, values)
+
+
 def _simple_commands(sub) -> None:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="Compact JSON instead of text")
@@ -323,10 +330,10 @@ def _simple_commands(sub) -> None:
     receive = add("receive", "Return a runner receipt for independent review")
     for command in (offer, receive):
         command.add_argument("id", metavar="TASK")
-        command.add_argument("--origin", required=True, metavar="URN", help="Configured coordinator source")
-        command.add_argument("--if-version", required=True, type=int, metavar="N", help="Original version of the claim")
-    receive.add_argument("--runner", required=True, metavar="URN", help="Expected runner source")
-    receive.add_argument("--file", required=True, metavar="RETURN.json", help="One UTF-8 return, or - for stdin")
+        command.add_argument("--origin", action=_Once, required=True, metavar="URN", help="Configured coordinator source")
+        command.add_argument("--if-version", action=_Once, required=True, type=int, metavar="N", help="Original version of the claim")
+    receive.add_argument("--runner", action=_Once, required=True, metavar="URN", help="Expected runner source")
+    receive.add_argument("--file", action=_Once, required=True, metavar="RETURN.json", help="One UTF-8 return, or - for stdin")
     swarm = add("swarm", "See who is working, outstanding reviews and one eligible contribution")
     swarm.add_argument("--for", dest="for_", metavar="WHO", help="Participant perspective (default: --as)")
     join = add("join", "Claim one ready agent task advancing this goal under a shared limit", writes=True)
@@ -680,7 +687,8 @@ def _simple_commands(sub) -> None:
     assess.add_argument("id")
     assess.add_argument("state", choices=STATES)
     assess.add_argument("--evidence", metavar="TEXT", help="What shows it")
-    assess.add_argument("--if-version", type=int, metavar="N", help="Require the displayed condition version")
+    assess.add_argument("--if-version", action=_Once, type=int, metavar="N", help="Require the displayed condition version")
+    assess.add_argument("--if-evidence", action=_Once, metavar="TOKEN", help="Also require the linked evidence shown by guide")
     assess.add_argument("--ref", action="append", help="Replace evidence references (repeatable)")
     guide = add("guide", "What each participant can do next for a goal, with reasons and evidence")
     guide.add_argument("goal", nargs="?", help="Goal ID. Omit for one move per open goal")
@@ -1141,7 +1149,7 @@ def _simple(args, engine) -> int:
         )  # fmt: skip
     elif name == "assess":
         entity(tasks.assess(args.id, args.state, evidence=args.evidence, evidence_refs=args.ref,
-                            expected_version=args.if_version, op=op))
+                            expected_version=args.if_version, evidence_token=args.if_evidence, op=op))
     elif name == "offer":
         from .exchange import encode
 

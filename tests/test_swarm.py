@@ -252,6 +252,7 @@ def test_no_new_contributions_from_a_closed_project(action):
         getattr(t, action)("p")
         assert t.swarm("g")["available_count"] == 0
         assert t.join("g") is None
+        assert t.take() is None
         assert t.guide("g")["next"]["kind"] == "revisit"
 
 
@@ -265,3 +266,92 @@ def test_an_alias_used_as_another_workers_id_does_not_reserve_both_slots():
         earlier = Tasks(store, actor="first")
         assert earlier.swarm("proof")["state"] == "available"
         assert earlier.join("proof")
+
+
+@pytest.mark.parametrize("state", ["bank", "archive-condition", "archive-task"])
+def test_shelving_work_cannot_hide_a_live_commitment(state):
+    with closing(Store(":memory:")) as store:
+        lead = seed(store, 2)
+        signed = lead.join("proof", max_active=1)
+        if state == "bank":
+            lead.bank(signed["id"])
+        elif state == "archive-condition":
+            lead.archive(signed["advances"][0])
+        else:
+            lead.archive(signed["id"])
+            # Archiving the task itself explicitly relinquishes its lease.
+            assert lead.get(signed["id"])["claimed_by"] is None
+            assert lead.swarm("proof", max_active=1)["active_count"] == 0
+            assert lead.join("proof", max_active=1)["id"] != signed["id"]
+            return
+        assert lead.get(signed["id"])["claimed_by"] == "lead"
+        view = lead.swarm("proof", max_active=1)
+        assert view["active_count"] == 1 and view["state"] == "busy"
+        assert view["active"][0]["id"] == signed["id"]
+        assert lead.join("proof", max_active=1) is None
+        assert Tasks(store, actor="guest").join("proof", max_active=1) is None
+
+
+def test_pending_review_survives_archiving_the_condition():
+    with closing(Store(":memory:")) as store:
+        lead = seed(store, 2)
+        reader = Tasks(store, actor="reviewer")
+        task = lead.join("proof")
+        lead.report(task["id"], "against", evidence="Counterexample", ref="example:1",
+                    expected_version=task["version"])
+        lead.add("Separate test", move="agent", advances=["case-1"])
+        lead.archive(task["advances"][0])
+        assert reader.inbox()["to_answer"]
+        assert reader.swarm("proof")["state"] == "review"
+        assert reader.join("proof") is None
+
+
+@pytest.mark.parametrize("state", ["park", "bank", "archive"])
+def test_stopping_a_counterexample_cannot_confirm_the_goal(state):
+    with closing(Store(":memory:")) as store:
+        lead = seed(store, 1)
+        lead.cancel("work-0-1")
+        lead.assess("case-0", "met")
+        lead.report("work-0-0", "against", evidence="Counterexample", ref="example:1", expected_version=2)
+        reviewer = Tasks(store, actor="reviewer")
+        reviewer.answer("work-0-0", choice=3, question_key=reviewer.inbox()["to_answer"][0]["key"])
+        getattr(lead, state)("work-0-0")
+        guide = lead.guide("proof")
+        assert guide["next"]["kind"] == "assess"
+        assert guide["conditions"][0]["reports_since_assessed"] == ["work-0-0"]
+        assert lead.join("proof") is None
+
+
+def test_review_owner_and_next_move_obey_the_current_directory_and_task():
+    with closing(Store(":memory:")) as store:
+        lead = seed(store, 1)
+        lead.cancel("work-0-1")
+        lead.actor_add("First actor", id="first", aliases=["reviewer"], type="agent")
+        lead.actor_add("New actor", id="reviewer", type="agent")
+        lead.report("work-0-0", "against", evidence="Counterexample", ref="example:1", expected_version=2)
+        other = Tasks(store, actor="first")
+        assert not other.inbox()["to_answer"]
+        assert not other.guide("proof")["next"]["mine"]
+        reviewer = Tasks(store, actor="reviewer")
+        reviewer.answer("work-0-0", choice=3, question_key=reviewer.inbox()["to_answer"][0]["key"])
+        lead.resume("work-0-0")
+        lead.edit("work-0-0", move="person")
+        assert lead.guide("proof")["next"]["kind"] == "person"
+
+
+def test_remote_inbox_and_answer_use_credential_workspace():
+    from fastapi.testclient import TestClient
+
+    from daymark.api import create_app
+    from daymark.client import Client
+
+    with closing(Store(":memory:")) as store:
+        lead = seed(store, 1, workspace="lab")
+        lead.report("work-0-0", "against", evidence="Counterexample", ref="example:1", expected_version=2)
+        app = create_app(store, {"token": {"workspace": "lab", "principal": "reviewer"}})
+        with TestClient(app) as http, Client("http://testserver", "token", transport=http._transport) as api:
+            remote = Tasks(api)
+            key = remote.inbox()["to_answer"][0]["key"]
+            assert key.startswith("q:lab:")
+            result = remote.answer("work-0-0", choice=3, question_key=key, op="review")
+            assert remote.answer("work-0-0", choice=3, question_key=key, op="review") == result

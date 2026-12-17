@@ -993,21 +993,32 @@ class Tasks:
             raise DomainError("invalid", "Obviating needs --by (what made it unnecessary) and --evidence",
                               ["Name a Daymark ID or a URI, and say in a sentence how it does."])
         by, evidence = by.strip(), evidence.strip()
-        current = self.engine.get(*self._ws, id)
-        if current["kind"] != "task" or current["archived"] or current["status"] not in ("open", "waiting", "parked"):
-            raise DomainError("invalid", "Only a live task can be obviated")
-        if by == id:
-            raise DomainError("invalid", "A task cannot be obviated by itself")
-        if not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", by):
-            self.engine.get(*self._ws, by)  # Not a URI, so it must be a record here.
         asker = self._me() or self.actor
-        grant = None
-        if hasattr(self.engine, "matching_grant"):
-            grant = self.engine.matching_grant(*self._ws, scope="bank.obviate", grantee=asker, now=self.now())
-        if grant:
+        # Choose the original route before checking present-day state or authority.
+        # Both _act and propose still verify the action, actor and exact request.
+        saved = self.engine.receipt(*self._ws, self._op_id(op)) if op is not None else None
+        if saved is None:
+            current = self.engine.get(*self._ws, id)
+            if op is not None:
+                saved = self.engine.receipt(*self._ws, op)
+        if saved is not None:
+            direct = not (saved.get("metadata") or {}).get(OBVIATE)
+            title = saved.get("title")
+        else:
+            if current["kind"] != "task" or current["archived"] or current["status"] not in ("open", "waiting", "parked"):
+                raise DomainError("invalid", "Only a live task can be obviated")
+            if by == id:
+                raise DomainError("invalid", "A task cannot be obviated by itself")
+            if not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", by):
+                self.engine.get(*self._ws, by)  # A local record must exist.
+            direct = hasattr(self.engine, "matching_grant") and self.engine.matching_grant(
+                *self._ws, scope="bank.obviate", grantee=asker, now=self.now()
+            )
+            title = f"Obviate {current['title']}"
+        if direct:
             return self._act(id, "obviate", {"by": by, "evidence": evidence}, op=op)
         proposal = self.propose(
-            f"Obviate {current['title']}",
+            title,
             description=f"{asker} proposes closing {id}: {evidence}\nMade unnecessary by: {by}",
             metadata={OBVIATE: {"target": id, "by": by, "evidence": evidence, "proposed_by": asker}},
             op=op,
@@ -1107,7 +1118,7 @@ class Tasks:
         if not self._ws:
             return self.engine.swarm(goal, for_actor=for_actor, max_active=max_active, now=self._now)
         with self.engine.read_snapshot():
-            view = self.guide(goal, for_actor=for_actor)
+            view = self._guide(goal, for_actor=for_actor, commitments=True)
             directory = Directory(self.engine, self.workspace)
             worker = directory.names(view["actor"])
             eligible = {
@@ -1182,6 +1193,8 @@ class Tasks:
         if not replay:
             if normalize_now(item["claim_until"]) <= normalize_now():
                 raise DomainError("conflict", "This reservation expired")
+            if not views.accepted_check(self.engine, self.workspace, item, brief):
+                raise DomainError("conflict", "Propose the current check and have its terms accepted first")
             directory = Directory(self.engine, self.workspace)
             if not paths.can_work(directory, directory.names(self.actor), brief, item["delegate_id"]):
                 raise DomainError("forbidden", "Check the assigned worker and independent reviewer")
@@ -1237,7 +1250,10 @@ class Tasks:
                 current, base, self.actor, paths.review_fields(brief, result), report=result,
             )
 
-        return self._sequence(id, base, request, build, replay=True)
+        # A replacement task can reuse the same ID and version. Keep the
+        # original reservation, actor and project checks within the write.
+        with self.engine.write_snapshot():
+            return self._sequence(id, base, request, build, replay=True)
 
     def release(self, id, *, note=None, op=None, expected_version=None, require_live=False):
         """Give back a claim, optionally recording a handoff note in the same transaction."""
@@ -1256,6 +1272,7 @@ class Tasks:
         if not hasattr(self, "_service_actor"):
             found = self.engine.identity()
             self._service_actor = found["actor"] if found else None
+            self._service_workspace = found.get("workspace", self.workspace) if found else self.workspace
         return self._service_actor
 
     def _sequence(self, id, request_id, request, build, *, replay):
@@ -1420,7 +1437,7 @@ class Tasks:
                 "report": {**report, "by": me, "question_id": record["id"]},
                 "report_note": len(current["notes"]) + 1,
             }
-        steps = [("note", {"text": coordination.question_note(record), "author": self.actor})]
+        steps = [("note", {"text": paths.review_note(record, report), "author": self.actor})]
         if release:
             live = {"require_live": True} if report and "receipt" in report else {}
             steps.append(("release", {"owner": self.actor, **live}))
@@ -1545,7 +1562,8 @@ class Tasks:
             question = coordination.open_question(current)
             if not question:
                 raise DomainError("conflict", "This task has no unanswered question")
-            if question_key is not None and question_key != coordination.inbox_question_key(self.workspace, id, question):
+            if (question_key is not None and not retry
+                    and question_key != coordination.inbox_question_key(current["workspace"], id, question)):
                 raise DomainError("conflict", "The open question changed. Read the current question before answering.")
             review = question.get("path_report") is True
             if review:
@@ -1575,7 +1593,7 @@ class Tasks:
                 grantee = question.get("by")
                 if not isinstance(scope, str) or not scope.strip() or len(scope) > 200:
                     raise DomainError("invalid", "Making a standing grant requires a grant_scope of 1 to 200 characters")
-                if not isinstance(grantee, str) or grantee.strip() in ("", "*"):
+                if not isinstance(grantee, str) or grantee != grantee.strip() or grantee in ("", "*"):
                     raise DomainError("invalid", "A standing grant needs a named asker")
                 if grant_rationale is not None and (
                     not isinstance(grant_rationale, str) or len(grant_rationale) > 1000
@@ -1695,25 +1713,50 @@ class Tasks:
         """Apply an incremental multi-machine sync bundle with explicit conflict reporting (C10)."""
         return self.engine.sync_push(*self._ws, bundle)
 
-    def prepare(self, anchor_id, steps, *, op=None):
-        """Generate backward-dated preparation tasks as proposals from a dated anchor (K5).
+    def prepare(self, anchor_id, steps, *, op=None, expected_version=None):
+        """Propose preparation steps in one batch against a dated anchor's version.
 
         Each step is either ``"Title:Nd"`` (e.g. ``"Book van:21d"``) or a dict with
         ``title``, ``lead_days`` (non-negative int), and optional ``minutes``, ``assignee``.
         """
-        from datetime import date as Date
-        from datetime import timedelta
+        from datetime import date
 
-        anchor = self.engine.get(*self._ws, anchor_id)
-        temporal = anchor.get("deadline") or anchor.get("planned") or anchor.get("latest_target")
-        if not temporal:
-            raise DomainError("invalid", "Anchor needs a deadline, planned date, or target date")
-        anchor_date = Date.fromisoformat(temporal["date"] if temporal.get("date") else temporal["at"][:10])
-        if not steps:
-            raise DomainError("invalid", "Provide at least one preparation step")
-        created = []
-        base = self._op_id(op) if op else None
-        for idx, raw in enumerate(steps, start=1):
+        self._check_expected_version(expected_version)
+        base = self._op_id(op)
+        if not isinstance(steps, (list, tuple)) or not 1 <= len(steps) <= 100:
+            raise DomainError("invalid", "Provide 1 to 100 preparation steps")
+        request = {
+            "prepare": anchor_id, "steps": steps, "actor": self._me(),
+            "expected_version": expected_version, "timezone": self.timezone,
+        }
+        keys = [self._part_id(base, index) for index in range(1, len(steps) + 1)]
+        # An old prepare has only numbered create receipts. Never add a missing
+        # child, drop a suffix, or infer its original anchor from today's state.
+        prior = self._retry_context(keys[0], "create") if op is not None else None
+        if prior is None:
+            anchor = self.engine.get(*self._ws, anchor_id)
+            if op is not None:
+                prior = self._retry_context(keys[0], "create")
+        legacy = prior is not None and self.engine.receipt(*self._ws, base) is None
+        if legacy and expected_version is not None:
+            raise DomainError("conflict", "An older preparation has no version precondition")
+        if op is not None and (prior is None or legacy):
+            tail = self.engine.receipt(*self._ws, self._part_id(base, len(keys) + 1))
+            if tail and any(
+                ref["system"] == "daymark" and ref["kind"] == "prepare"
+                for ref in tail.get("source_refs", ())
+            ):
+                raise DomainError("conflict", "The recorded preparation has more steps")
+        if prior is None:
+            if expected_version is not None and expected_version != anchor["version"]:
+                raise DomainError("conflict", "The preparation anchor changed")
+            temporal = anchor.get("deadline") or anchor.get("planned") or anchor.get("latest_target")
+            if not temporal:
+                raise DomainError("invalid", "Anchor needs a deadline, planned date, or target date")
+            anchor_date = date.fromisoformat(temporal.get("date") or temporal["at"][:10])
+
+        operations = []
+        for idx, (key, raw) in enumerate(zip(keys, steps), start=1):
             if isinstance(raw, str):
                 title, sep, lead = raw.rpartition(":")
                 if not sep or not title.strip() or not lead.strip().lower().endswith("d"):
@@ -1724,26 +1767,56 @@ class Tasks:
                     raise DomainError("invalid", "Lead days must be a whole number followed by d") from None
                 extra = {}
             elif isinstance(raw, dict):
-                title = (raw.get("title") or "").strip()
+                title = raw.get("title")
                 lead_days = raw.get("lead_days")
                 extra = {k: v for k, v in raw.items() if k in {"minutes", "assignee", "delegate", "scope", "priority"}}
             else:
                 raise DomainError("invalid", "Each step must be 'Title:Nd' or a dict")
-            if not title or type(lead_days) is not int or not 0 <= lead_days <= 3650:
+            if not isinstance(title, str) or not title.strip() or type(lead_days) is not int or not 0 <= lead_days <= 3650:
                 raise DomainError("invalid", "Each step needs a title and lead_days between 0 and 3650")
-            plan_date = (anchor_date - timedelta(days=lead_days)).isoformat()
-            item = self.propose(
-                title.strip(),
-                project=anchor.get("project_id"),
-                milestone=anchor["id"] if anchor.get("milestone") else anchor.get("milestone_id"),
-                plan=plan_date,
-                description=f"Preparation ({lead_days}d before {anchor['id']}: {anchor['title']})",
-                source=f"daymark:prepare:{anchor['id']}:{idx}",
-                op=f"{base}:{idx}" if base else None,
-                **extra,
-            )
-            created.append(item)
-        return created
+            prefix = f"Preparation ({lead_days}d before {anchor_id}: "
+            if prior:
+                retry = prior if idx == 1 else self._retry_context(key, "create")
+                if not retry or not (retry["result"].get("description") or "").startswith(prefix):
+                    raise DomainError("conflict", "The recorded preparation steps differ")
+                saved = retry["result"]
+                fields = {
+                    "project": saved["project_id"], "milestone": saved["milestone_id"],
+                    "plan": saved["planned"], "description": saved["description"],
+                    # The batch digest verifies the original input, even if a
+                    # directory alias has changed. Older children need each digest.
+                    **(self._resolve(extra, retry=retry) if legacy else {}),
+                }
+                entity_id = saved["id"]
+            else:
+                try:
+                    planned = (anchor_date - timedelta(days=lead_days)).isoformat()
+                except OverflowError:
+                    raise DomainError("invalid", "Preparation date is out of range") from None
+                fields = {
+                    "project": anchor.get("project_id"),
+                    "milestone": anchor_id if anchor.get("milestone") else anchor.get("milestone_id"),
+                    "plan": planned, "description": f"{prefix}{anchor['title']})",
+                    "anchor_guard": {"id": anchor_id, "version": anchor["version"]},
+                    **self._resolve(extra),
+                }
+                entity_id = self._new_id()
+            source = SourceRef.parse_ref(f"daymark:prepare:{anchor_id}:{idx}")
+            operations.append({
+                "operation_id": key, "action": "create", "expected_version": 0,
+                "payload": {
+                    "id": entity_id, "kind": "task", "title": title.strip(), "status": "proposed",
+                    "source_refs": [source.model_dump()], **self._fields(fields),
+                },
+            })
+        result = self.engine.batch(
+            *self._ws, operations, atomic=True, request_id=None if legacy else base,
+            request=request, **self._who,
+        )
+        if not result["committed"]:
+            error = next(r["error"] for r in result["results"] if r["error"]["code"] != "aborted")
+            raise DomainError(error["code"], error["message"], error["details"])
+        return [item["result"] for item in result["results"]]
 
     def followup(self, id, text, *, after, for_=None, op=None):
         """Leave a task for an agent to pick up after an interval, about ``id``.
@@ -1854,7 +1927,9 @@ class Tasks:
         without it they are not scanned and the returned cursor is the newest event,
         to save for the next read.
         """
-        name = name or self._me() or self.actor
+        principal = self._me()
+        workspace = getattr(self, "_service_workspace", self.workspace)
+        name = name or principal or self.actor
         canonical, names, actor_entity = self._actor_names(name)
         now = self.now()
         to_answer, answered, followups = [], [], []
@@ -1892,7 +1967,7 @@ class Tasks:
         result = {
             "for": canonical if actor_entity and actor_entity["kind"] == "actor" else name,
             "to_answer": [{**{k: x[k] for k in ("id", "title", "version")},
-                           "key": coordination.inbox_question_key(self.workspace, x["id"], asked(x)),
+                           "key": coordination.inbox_question_key(workspace, x["id"], asked(x)),
                            "question": asked(x)["text"], "options": asked(x).get("options", []),
                            "from": asked(x).get("by"),
                            **({"response_kind": asked(x)["response_kind"]} if asked(x).get("response_kind") else {}),
@@ -1900,15 +1975,15 @@ class Tasks:
                            **({"end_state": asked(x)["end_state"]} if asked(x).get("end_state") else {}),
                            **({"grant_scope": asked(x)["grant_scope"]} if asked(x).get("grant_scope") else {})}
                           for x in to_answer],
-            "to_do": [{**task, "key": f"t:{self.workspace}:{task['id']}"}
+            "to_do": [{**task, "key": f"t:{workspace}:{task['id']}"}
                       for task in lean(self._inbox_to_do(name, now, {x["id"] for x in to_answer}, actor_entity=actor_entity,
                                                          followups={x["id"] for x in followups}))],
             "answered": [{**{k: x[k] for k in ("id", "title", "version")},
-                          "key": f"a:{self.workspace}:{x['id']}:{asked(x).get('id', '')}",
+                          "key": f"a:{workspace}:{x['id']}:{asked(x).get('id', '')}",
                           "question": asked(x)["text"], "answer": asked(x)["answer"]} for x in answered],
-            "followups": [{**f, "key": f"f:{self.workspace}:{f['id']}"} for f in lean(followups)],
+            "followups": [{**f, "key": f"f:{workspace}:{f['id']}"} for f in lean(followups)],
             "mentions": [{"seq": e["seq"], "id": e["id"], "title": e["title"], "by": e["actor"],
-                          "key": f"m:{self.workspace}:{e['seq']}",
+                          "key": f"m:{workspace}:{e['seq']}",
                           "text": coordination.preview(e["note"]["text"])} for e in mentioned],
             "cursor": cursor,
             "more": more,
@@ -2518,22 +2593,40 @@ class Tasks:
             op=op,
         )
 
-    def assess(self, id, state, *, evidence=None, evidence_refs=None, op=None, expected_version=None):
+    def assess(self, id, state, *, evidence=None, evidence_refs=None, op=None, expected_version=None,
+               evidence_token=None):
         """Say how a condition stands, with the evidence and optional citable source refs."""
         base = self._op_id(op)
         evidence_op = self._part_id(base, "evidence")
+        if evidence_token is not None and (
+            expected_version is None or not isinstance(evidence_token, str)
+            or not re.fullmatch(r"[0-9a-f]{32}", evidence_token)
+        ):
+            raise DomainError("invalid", "Use the displayed condition version and evidence token together")
+
+        def old_pair(result):
+            # A suffix is legal as another caller's operation ID. It identifies
+            # an older pair only when that note follows this exact update.
+            if not result or result.get("id") != id or result.get("kind") != "condition":
+                return False
+            note = self.engine.receipt(*self._ws, evidence_op)
+            if not note or note.get("id") != id or note.get("version") != result["version"] + 1:
+                return False
+            return self._retry_context(evidence_op, "note", id)["before"] == result
 
         def build(current, retry):
             if current["kind"] != "condition":
                 raise DomainError("invalid", "Only a condition can be assessed")
-            if retry and not evidence and self._retry_context(evidence_op, "note", id):
-                raise DomainError("conflict", "Operation ID belongs to an assessment with evidence")
             # An older writer copied any existing marker unchanged. Rebuild that
             # exact request (including its reference filtering) only on replay.
             legacy = retry and (
                 retry["result"]["metadata"].get("daymark.assessment")
                 == current["metadata"].get("daymark.assessment")
             )
+            if legacy and not evidence and old_pair(retry["result"]):
+                raise DomainError("conflict", "Operation ID belongs to an assessment with evidence")
+            if not retry and state not in ("unknown", "met", "partly_met", "unmet"):
+                raise DomainError("invalid", "Choose unknown, met, partly_met or unmet")
             if not legacy and evidence is not None and not isinstance(evidence, str):
                 raise DomainError("invalid", "Evidence must be text")
             refs = None
@@ -2550,12 +2643,16 @@ class Tasks:
                 else:
                     raise DomainError("invalid", "Evidence references must be a list of nonblank strings")
             fields = {"condition": state}
+            if evidence_token is not None:
+                fields["evidence_token"] = evidence_token
             if not legacy:
                 marker = {
                     "version": current["version"] + 1, "state": state,
                     "note": len(current["notes"]) + 1 if evidence else None,
                     "references": refs is not None,
                 }
+                if evidence_token is not None:
+                    marker["evidence_token"] = evidence_token
                 fields["metadata"] = {**current["metadata"], "daymark.assessment": marker}
             if refs is not None:
                 fields.setdefault("metadata", dict(current["metadata"]))["daymark.evidence_refs"] = refs
@@ -2565,8 +2662,10 @@ class Tasks:
             # Put the caller's ID on the final note. Its action then differs from
             # the plain update even if concurrent requests miss both receipt reads.
             # Earlier clients put the ID on the first step. Replay their exact pair.
-            legacy = op and self._retry_context(evidence_op, "note", id)
-            update_key, note_key = (base, evidence_op) if legacy else (self._pair_first_id(base, "update"), base)
+            modern = self._pair_first_id(base, "update")
+            legacy = (op and not self.engine.receipt(*self._ws, modern)
+                      and old_pair(self.engine.receipt(*self._ws, base)))
+            update_key, note_key = (base, evidence_op) if legacy else (modern, base)
             return self._paired_actions(
                 id, (update_key, "update", build),
                 (note_key, "note", {"text": evidence, "author": self.actor}),
@@ -2666,6 +2765,9 @@ class Tasks:
 
     def guide(self, goal=None, *, for_actor=None):
         """A participant's next contribution and the evidence behind each path."""
+        return self._guide(goal, for_actor=for_actor, commitments=False)
+
+    def _guide(self, goal, *, for_actor, commitments):
         from .strategies.outcomes import guide
 
         if goal is not None and (not isinstance(goal, str) or not goal.strip() or len(goal) > 128):
@@ -2677,7 +2779,8 @@ class Tasks:
             return self.engine.guide(goal, for_actor=for_actor, now=self._now)
         with self.engine.read_snapshot():
             _, names, _ = self._actor_names(actor)
-            facts = views.outcomes(self.engine, self.workspace, goal, owner=actor, now=self.now())
+            facts = views.outcomes(self.engine, self.workspace, goal, owner=actor, now=self.now(),
+                                   commitments=commitments)
         return guide(facts, actor, names, overview=goal is None)
 
     def explore(self, goal=None, *, scope=None):

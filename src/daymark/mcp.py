@@ -13,6 +13,7 @@ import uuid
 from . import __version__, render
 from .client import Client, ClientError
 from .cursors import cursor_number
+from .exchange import unique_fields
 from .mcp_views import StructuredView, read_view
 from .models import DomainError
 
@@ -307,7 +308,7 @@ _ACT_ARGS = {
     "condition": {"text", "set"},
     "path": {"text", "test", "stop", "recipient", "delegate", "project", "minutes", "source", "condition_version"},
     "report": {"signal", "evidence", "ref", "expected_version"},
-    "assess": {"state", "text", "expected_version", "set"},
+    "assess": {"state", "text", "expected_version", "review_token", "set"},
     "claim": {"minutes", "expected_version"},
     "move": {"stage", "place"},
     "park": {"text", "expected_version", "review_token"},
@@ -526,7 +527,8 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
                                 expected_version=args["expected_version"], op=op)
         elif action == "assess":
             item = tasks.assess(id, args["state"], evidence=args.get("text"),
-                                evidence_refs=args.get("set"), expected_version=args.get("expected_version"), op=op)
+                                evidence_refs=args.get("set"), expected_version=args.get("expected_version"),
+                                evidence_token=args.get("review_token"), op=op)
         elif action == "claim":
             item = tasks.claim(id, minutes=args.get("minutes", 60), op=op, expected_version=args.get("expected_version"))
         elif action == "move":
@@ -678,7 +680,7 @@ def handle(tasks, message, *, context=None, protocol=_PROTOCOLS[-1], read_only=F
                     "For a workspace preference change, start with daymark_view profiles. Confirm the saved rule and who it applies to. Give examples only if requested. For general orientation use daymark_prime. If the request names a scope, pass scope on the first read. "
                     + _SCOPE_GUIDE + " Settings and memories are shared across this workspace. "
                     "Apply personal or time-limited choices per call unless the person asks to share them. "
-                    "For each write, choose a fresh op. An identical retry with that op returns its original result. "
+                    "Repeat receive with the same return and no op. For other writes, choose a fresh op. An identical retry with that op returns its original result. "
                     "Use show for current state. Never invent dates or completions."
                 ) + _SHORT_CHECK_IN + (
                     " For agreed hard deadlines alone, start with daymark_view agenda with deadlines=true, json=true, the requested horizon "
@@ -764,8 +766,8 @@ def serve(tasks, stdin=None, stdout=None, *, context=None, read_only=False):
         if not raw.strip():
             continue
         try:
-            message = json.loads(raw)
-        except ValueError:
+            message = json.loads(raw, object_pairs_hook=unique_fields)
+        except (ValueError, RecursionError):
             response = _rpc_error(None, -32700, "Parse error")
         else:
             response = handle(

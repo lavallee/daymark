@@ -367,6 +367,12 @@ class Store:
                 raise
 
     @contextmanager
+    def write_snapshot(self):
+        """Keep validation reads and dependent operations in the same transaction."""
+        with self._transaction():
+            yield
+
+    @contextmanager
     def read_snapshot(self):
         """Group public reads without committing a caller's transaction or upgrading a database."""
         with self._lock:
@@ -1212,8 +1218,28 @@ class Store:
                 invalid("Entity ID required")
             if self._review_token(workspace, payload["id"]) != token:
                 raise DomainError("conflict", "The reviewed entity has changed or was replaced")
+        if "evidence_token" in payload:
+            payload = dict(payload)
+            token = payload.pop("evidence_token")
+            if (action != "update" or "condition" not in payload or not isinstance(payload.get("id"), str)
+                    or not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token)):
+                invalid("Use the evidence token from the condition in guide")
+            if self._evidence_token(workspace, payload["id"]) != token:
+                raise DomainError("conflict", "Evidence changed. Read the condition and linked work again.")
         # Request-only preconditions participate in receipt matching. Check
         # them on fresh writes under this same transaction, never on replays.
+        if "anchor_guard" in payload:
+            payload = dict(payload)
+            anchor = payload.pop("anchor_guard")
+            if (
+                action != "create" or payload.get("status") != "proposed"
+                or not isinstance(anchor, dict) or set(anchor) != {"id", "version"}
+                or not isinstance(anchor["id"], str)
+                or type(anchor["version"]) is not int or anchor["version"] < 1
+            ):
+                invalid("A preparation proposal needs an anchor ID and version")
+            if self.get(workspace, anchor["id"])["version"] != anchor["version"]:
+                raise DomainError("conflict", "The preparation anchor changed")
         guard = review_key = None
         if "condition_guard" in payload or "review_key" in payload:
             payload = dict(payload)
@@ -1952,6 +1978,15 @@ class Store:
             grant = self._configuration_operation(workspace, "answer-grant:", operation_id, request, issue)
             return {**result, "standing_grant": grant}
 
+    def _grant_operation(self, workspace, name, op, request, apply):
+        """Keep the authority, its receipt and its audit evidence local to this store."""
+        if not isinstance(workspace, str) or not 1 <= len(workspace) <= 128:
+            invalid("Workspace required")
+        if op is not None:
+            return self._configuration_operation(workspace, name, op, request, lambda: (apply(), {}))
+        with self._transaction():
+            return apply()
+
     def create_grant(
         self,
         workspace,
@@ -1965,6 +2000,7 @@ class Store:
         id=None,
         now=None,
         actor=None,
+        op=None,
     ):
         """Create a visible, scoped, revocable standing grant (both people and agents may create).
 
@@ -1973,60 +2009,84 @@ class Store:
         """
         from .coordination import RESPONSE_KINDS
 
-        if not isinstance(workspace, str) or not 1 <= len(workspace) <= 128:
-            invalid("Workspace required")
         if not isinstance(scope, str) or not 1 <= len(scope.strip()) <= 200:
             invalid("Grant scope must be 1 to 200 characters")
-        if not isinstance(grantee, str) or not 1 <= len(grantee.strip()) <= 200:
-            invalid("Grant grantee must be 1 to 200 characters (or '*')")
-        if response_kind is not None and response_kind not in RESPONSE_KINDS:
+        if not isinstance(grantee, str) or not 1 <= len(grantee) <= 200 or grantee != grantee.strip():
+            invalid("Grant grantee must be 1 to 200 characters without surrounding whitespace")
+        if id is not None and (not isinstance(id, str) or not id.strip()):
+            invalid("A grant ID must be nonblank text")
+        if response_kind is not None and (not isinstance(response_kind, str) or response_kind not in RESPONSE_KINDS):
             invalid(f"response_kind must be one of: {', '.join(RESPONSE_KINDS)}")
         if rationale is not None and (not isinstance(rationale, str) or len(rationale) > 1000):
             invalid("Grant rationale must be at most 1,000 characters")
-        if scope.strip() == OBVIATE_SCOPE and not self._is_person(workspace, actor):
-            raise DomainError(
-                "forbidden",
-                "Only a person may issue a bank.obviate grant",
-                ["Ask a person to run: daymark grant add --scope bank.obviate --for NAME"],
-            )
-        exp = normalize_now(expires_at).isoformat() if expires_at else None
-        grant_id = id or f"gr-{uuid.uuid4().hex[:8]}"
-        stamp = normalize_now(now).isoformat()
-        record = {
-            "id": grant_id,
-            "workspace": workspace,
-            "scope": scope.strip(),
-            "grantee": grantee.strip(),
-            "response_kind": response_kind,
-            "granted_by": granted_by or "unknown",
-            "rationale": rationale.strip() if isinstance(rationale, str) and rationale.strip() else None,
-            "created_at": stamp,
-            "expires_at": exp,
-            "active": True,
-            "revoked_at": None,
-            "revoked_by": None,
+        try:
+            exp = normalize_now(expires_at).isoformat() if expires_at is not None else None
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            invalid("Grant expiry must be an instant with a UTC offset")
+        request = {
+            "scope": scope, "grantee": grantee, "response_kind": response_kind,
+            "granted_by": granted_by, "rationale": rationale, "expires_at": exp,
+            "id": id, "actor": actor,
         }
-        with self._transaction(write=True):
-            self.db.execute(
-                "INSERT INTO daymark_scheduler VALUES(?,?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (f"grant:{workspace}:{grant_id}", canonical(record)),
-            )
+
+        def issue():
+            if scope.strip() == OBVIATE_SCOPE and not self._is_person(workspace, actor):
+                raise DomainError(
+                    "forbidden",
+                    "Only a person may issue a bank.obviate grant",
+                    ["Ask a person to run: daymark grant add --scope bank.obviate --for NAME"],
+                )
+            grant_id = id or f"gr-{uuid.uuid4().hex[:8]}"
+            record = {
+                "id": grant_id, "workspace": workspace, "scope": scope.strip(),
+                "grantee": grantee, "response_kind": response_kind,
+                "granted_by": granted_by or "unknown", "rationale": (rationale or "").strip() or None,
+                "created_at": normalize_now(now).isoformat(), "expires_at": exp,
+                "active": True, "revoked_at": None, "revoked_by": None,
+            }
+            key = f"grant:{workspace}:{grant_id}"
+            row = self.db.execute("SELECT value FROM daymark_scheduler WHERE key=?", (key,)).fetchone()
+            if row:
+                # A30 permits the issuing person to widen or renew their active
+                # bank grant by explicit ID. Revocation permanently closes that ID.
+                previous = json.loads(row[0])
+                if not (
+                    id is not None and previous["workspace"] == workspace and previous["id"] == id
+                    and previous["scope"] == record["scope"] == OBVIATE_SCOPE
+                    and previous["granted_by"] == granted_by == actor
+                    and grantee in (previous["grantee"], "*")
+                    and previous["active"]
+                    and (not previous["expires_at"] or normalize_now(previous["expires_at"]) > normalize_now(record["created_at"]))
+                ):
+                    raise DomainError("conflict", "Grant ID already exists")
+                self.db.execute("UPDATE daymark_scheduler SET value=? WHERE key=?", (canonical(record), key))
+            else:
+                self.db.execute("INSERT INTO daymark_scheduler VALUES(?,?)", (key, canonical(record)))
             return record
 
-    def revoke_grant(self, workspace, grant_id, *, revoked_by=None, now=None):
+        return self._grant_operation(workspace, "grant-add:", op, request, issue)
+
+    def revoke_grant(self, workspace, grant_id, *, revoked_by=None, now=None, op=None):
         """Revoke an existing standing grant while preserving its audit trail."""
-        key = f"grant:{workspace}:{grant_id}"
-        with self._transaction(write=True):
+        if not isinstance(grant_id, str) or not grant_id.strip():
+            invalid("A grant ID must be nonblank text")
+
+        def revoke():
+            key = f"grant:{workspace}:{grant_id}"
             row = self.db.execute("SELECT value FROM daymark_scheduler WHERE key=?", (key,)).fetchone()
-            if not row:
+            record = json.loads(row[0]) if row else {}
+            if record.get("workspace") != workspace or record.get("id") != grant_id:
                 raise DomainError("not_found", f"Grant not found: {grant_id}")
-            record = json.loads(row[0])
+            if not record["active"]:
+                return record
             record["active"] = False
             record["revoked_at"] = normalize_now(now).isoformat()
             record["revoked_by"] = revoked_by or "unknown"
             self.db.execute("UPDATE daymark_scheduler SET value=? WHERE key=?", (canonical(record), key))
             return record
+
+        request = {"id": grant_id, "revoked_by": revoked_by}
+        return self._grant_operation(workspace, "grant-revoke:", op, request, revoke)
 
     def list_grants(self, workspace, *, include_revoked=False, now=None):
         """List standing grants in this workspace."""
@@ -2043,6 +2103,9 @@ class Store:
             out = []
             for (raw,) in rows:
                 item = json.loads(raw)
+                # The historical key has unescaped separators and LIKE metacharacters.
+                if item.get("workspace") != workspace:
+                    continue
                 expired = bool(item.get("expires_at") and normalize_now(item["expires_at"]) <= ref_now)
                 if not include_revoked and (not item.get("active") or expired):
                     continue
@@ -3284,6 +3347,32 @@ class Store:
         from . import views
 
         return views.summary(self, workspace, now=now, scope=scope, context=context, owner=owner)
+
+    def _evidence_token(self, workspace, id):
+        """Bind a judgment to the condition, its goal, requirements and all linked work.
+
+        Both the read and the compare run in the caller's snapshot. Use stored
+        rows, including archived and banked work. Neither a wall clock tick nor
+        a change to an unrelated goal should invalidate a displayed judgment.
+        """
+        condition = self.get(workspace, id)
+        if condition["kind"] != "condition":
+            invalid("An evidence token belongs to a condition")
+        digest = hashlib.sha256(canonical([
+            "daymark-evidence-v1", workspace, condition, self._review_token(workspace, id),
+        ]).encode())
+        rows = self.db.execute(
+            "SELECT e.data FROM daymark_entities e WHERE e.workspace=? AND ("
+            "e.id=? OR e.id IN (SELECT target_id FROM daymark_refs "
+            "WHERE workspace=? AND source_id=? AND field='depends_on') OR "
+            "e.id IN (SELECT source_id FROM daymark_refs "
+            "WHERE workspace=? AND target_id=? AND field='advances')) ORDER BY e.id",
+            (workspace, condition["goal_id"], workspace, id, workspace, id),
+        )
+        for (data,) in rows:
+            digest.update(b"\0")
+            digest.update(data.encode())
+        return digest.hexdigest()[:32]
 
     def _review_token(self, workspace, id):
         """Identify this entity's latest recorded state inside the caller's transaction."""

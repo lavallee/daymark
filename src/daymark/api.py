@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .cursors import numeric_or_checkpoint
+from .exchange import unique_fields
 from .models import SourceRef
 
 LOG = logging.getLogger("daymark.api")
@@ -127,6 +129,17 @@ def _invoke(call: Any, *args: Any, **kwargs: Any) -> Any:
             raise HTTPException(422, "Invalid operation") from None
         _audit("engine_failure")
         raise HTTPException(500, "Engine failure") from None
+
+
+async def _unambiguous_body(request: Request):
+    # FastAPI caches the same bytes for model validation. Its default JSON
+    # decoder silently uses the last occurrence of a field.
+    try:
+        json.loads(await request.body(), object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError):
+        raise HTTPException(422, "Invalid or repeated JSON field") from None
+    if request.query_params:
+        raise HTTPException(422, "Put all request fields in the body")
 
 
 def create_router(store: Any) -> APIRouter:
@@ -447,9 +460,11 @@ def create_router(store: Any) -> APIRouter:
 
         actor = identity(request)
         tasks = Tasks(store, actor.workspace, actor=actor.principal, timezone="UTC")
+        if len(request.query_params.multi_items()) != 3:
+            raise HTTPException(422, "Give one ID, origin and version")
         return _invoke(tasks.offer, id, origin=origin, expected_version=expected_version)
 
-    @router.post("/work/receive", operation_id="daymark_v1_receive")
+    @router.post("/work/receive", operation_id="daymark_v1_receive", dependencies=[Depends(_unambiguous_body)])
     def receive(body: ReturnRequest, request: Request) -> Any:
         from .tasks import Tasks
 
@@ -473,7 +488,7 @@ def create_router(store: Any) -> APIRouter:
         tasks = Tasks(store, actor.workspace, actor=actor.principal, timezone="UTC", now=now)
         return _invoke(tasks.swarm, goal, for_actor=for_actor, max_active=max_active)
 
-    @router.post("/swarm/join", operation_id="daymark_v1_join")
+    @router.post("/swarm/join", operation_id="daymark_v1_join", dependencies=[Depends(_unambiguous_body)])
     def join(body: JoinRequest, request: Request) -> Any:
         from .tasks import Tasks
 

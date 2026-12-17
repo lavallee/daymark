@@ -66,7 +66,7 @@ class Directory:
     def names(self, name):
         """Resolve an actor name to (canonical_id, matching_names_set, actor_entity_or_None).
 
-        When ``name`` uniquely matches an actor or person, all of its known spellings
+        When ``name`` uniquely matches an actor or person, all its unambiguous spellings
         (id, title, aliases, messaging_principal, plus the requested name) match in inbox
         and digest reads. When no actor record matches, falls back to exact ``name``.
         """
@@ -79,11 +79,10 @@ class Directory:
             if not self._missing(exc):
                 raise
             return name, {name}, None
-        names = {name, entity["id"], *(entity.get("aliases") or ())}
-        # Titles may be shared. An ambiguous display name must never route
-        # a question to an unrelated actor who has the same title.
-        if len(entity["title"]) <= 200 and self.person(entity["title"], inbox=True) == entity["id"]:
-            names.add(entity["title"])
-        if entity.get("messaging_principal"):
-            names.add(entity["messaging_principal"])
-        return entity["id"], {s for s in names if 1 <= len(s) <= 200}, entity
+        # A spelling can later become a different actor's exact ID. Route
+        # aliases, principals and titles by today's canonical identity.
+        names = {name, entity["id"]}
+        for label in (entity["title"], entity.get("messaging_principal"), *(entity.get("aliases") or ())):
+            if label and len(label) <= 200 and self.person(label, inbox=True) == actor_id:
+                names.add(label)
+        return actor_id, names, entity
