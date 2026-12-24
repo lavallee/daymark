@@ -4,12 +4,12 @@
 
 - Docs: https://lavallee.github.io/daymark/
 - Repo: https://github.com/lavallee/daymark
-- Current tagged release: `v0.15.0` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
+- Current tagged release: `v0.16.0` (verify with `daymark --version`; run `daymark onboard --skill` for the guide matching the installed CLI)
 
 ## Install
 
 ```sh
-uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.15.0"
+uv tool install "daymark-core @ git+https://github.com/lavallee/daymark@v0.16.0"
 # Once published to PyPI:
 # uvx --from daymark-core daymark --version
 # uv tool install daymark-core
@@ -116,4 +116,4 @@ Low-level engine: `store.execute(workspace, op_id, verb, payload, expected_versi
 - [Work and life](work-and-life.md) — how Daymark works beside Beads, Things, and Todoist
 - [Operations](operations.md) — authenticated HTTP service, recording reminders, transfers, and backups
 - [Architecture](architecture.md) and [strategy extensions](strategy-plugins.md) — kernel contract and pluggable strategies
-- [Examples](https://github.com/lavallee/daymark/blob/v0.15.0/examples/README.md) — standalone CLI, 2-agent + human unlock handoff, embedded Python, and project board scripts
+- [Examples](https://github.com/lavallee/daymark/blob/v0.16.0/examples/README.md) — standalone CLI, 2-agent + human unlock handoff, embedded Python, and project board scripts

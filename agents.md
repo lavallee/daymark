@@ -3,7 +3,7 @@
 Daymark is where an agent keeps a person's tasks, plans and deadlines between
 sessions. This page is the whole everyday surface. All examples are synthetic.
 
-Check `daymark --version`. This guide accompanies `0.15.0`.
+Check `daymark --version`. This guide accompanies `0.16.0`.
 For the previous tagged CLI, use the [0.5.0 agent guide](https://github.com/lavallee/daymark/blob/v0.5.0/docs/agents.md).
 
 For a first integration, start with the session and reading sections below.
@@ -109,7 +109,7 @@ Use a source reference for the related Daymark task.
 | `daymark agenda [--days N] [--deadlines]` | Overdue, today, each coming day, waiting, proposed. With `--deadlines`, show only accepted live tasks whose hard deadline is overdue, today or within the horizon. |
 | `daymark show ID` | One entity with its dates, blockers, dependents, children, reminders, notes and history. For tasks it explains each fact keeping the item out of this actor’s ready list. |
 | `daymark find --status proposed` | Pending task proposals. Use `ready --move answer` for tasks awaiting a decision. |
-| `daymark find [TEXT] [--kind K] [--status S]` | Title and description search. Add `--archived` for archived records only. |
+| `daymark find [TEXT] [--kind K] [--status S] [--project ID]` | Title and description search, in one project if you name it. Add `--archived` for archived records only. |
 | `daymark workspaces` | The workspaces in this database, and which one you are in. |
 | `daymark projects [--scope NAME]` | Projects with done, overdue, date span and milestones. A scope selects projects by their own scope and counts all their members. |
 | `daymark plan PROJECT` | One project as a board: each stage with its tasks in the project's order, dates, owners, and what blocks them from outside. |
@@ -229,6 +229,7 @@ Two deliberate exceptions to the bank's invisibility: an explicit `find` returns
 | `wait ID --on WHO [--until D]` / `resume ID` | Park on a person or event. `resume` makes the task actionable now, lifting a start date that is still ahead. |
 | `defer ID D` | Hide until a date. The deadline does not move. |
 | `edit ID [--title T] [--due D] [--assignee WHO] [--delegate WHO] ...` | Change fields. `--due ""` clears a date. `--assignee` names the accountable actor/person; `--delegate` names the actor doing the work. |
+| `register [NAME] [--type agent\|service] [--id ID] [--alias A] [--principal P]` | Idempotently register an agent or service actor (defaults `NAME` to `--as` / `DAYMARK_ACTOR`, derives a slug ID and messaging principal, and returns the existing actor if already registered). Also available in MCP as `daymark_act` `action="register"` (`text`, optional `id`, `set` for aliases, `by` for principal) and `daymark_view` `view="actors"`. |
 | `actor add "Name" [--type person\|agent\|service] [--alias A] [--principal P]` / `actor list` | Register or list workspace actors. Assignments, `ask --to`, `inbox`, and `digest` resolve registered aliases and messaging principals to the canonical actor ID. Only a registered person may register another person. While a workspace has no active person, a local caller (CLI or library) may register the first one or `unarchive` an archived one. A token-bound HTTP caller never creates a person or makes an actor one. |
 | `actor identify ID [--type T] [--name N] [--alias A] [--principal P]` | Change an actor's type, name, aliases or principal; `edit` refuses these. A person record, making an actor a person, or taking a person's name needs a person (decision A30). |
 | `block ID --on OTHER` / `unblock ID --on OTHER` | Add or remove a dependency. A loop of explicit dependency links is refused. |
