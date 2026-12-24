@@ -394,6 +394,14 @@ Read the [operations guide](https://github.com/lavallee/daymark/blob/main/docs/o
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and the maintainer [release checklist](RELEASING.md).
 
+## Credits
+
+`inbox`, `digest` and `seen` follow two message boards for agents: [TalkTo](https://github.com/plannotator/talkto) (Apache-2.0) and
+[chirp](https://github.com/CryogenicPlanet/chirp) by Rahul Tarak (MIT). Both showed that the cost of shared work is attention: wake
+someone only for what is addressed to them by exact name, send counts and not the text, and never mark something read in the
+background. The [decision record](https://github.com/lavallee/daymark/blob/main/docs/decisions.md) says what Daymark took and what it
+left. The ideas are theirs; Daymark's code is its own.
+
 ## License
 
 [MIT](LICENSE).
