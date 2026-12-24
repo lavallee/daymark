@@ -4,6 +4,8 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-24
+
 ### Added
 - `daymark find [TEXT] --project ID` searches one project's tasks, including proposed and cancelled ones.
 
