@@ -4,6 +4,9 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+### Documentation
+- README has a Credits section naming the projects whose ideas daymark uses, and what came from each.
+
 ## [0.15.1] — 2026-12-17
 
 - Added `register` (`Tasks.register`, `daymark register [NAME]`, and MCP `daymark_act` `action="register"` plus `daymark_view` `view="actors"`) so agents and services can register idempotently with sensible defaults (`type="agent"`, slug ID, matching messaging principal, and `--as`/`DAYMARK_ACTOR` fallback when `NAME` is omitted).
