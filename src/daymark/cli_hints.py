@@ -26,7 +26,7 @@ FLAGS = {
 def hint(prog, message):
     """A line saying what to run instead, or None when there is nothing useful to say."""
     words = prog.split()[1:]
-    if found := re.match(r"argument (\S+): invalid choice: '([^']*)' \(choose from (.*)\)", message, re.DOTALL):
+    if found := re.match(r"argument (\S+): invalid choice: '([^']*)'(?:, maybe you meant [^(]*)? ?\(choose from (.*)\)", message, re.DOTALL):
         argument, guess, choices = found.groups()
         if argument == "COMMAND" and guess in COMMANDS:
             return f"try: {COMMANDS[guess]}"
@@ -56,6 +56,7 @@ class Parser(argparse.ArgumentParser):
         command = next((word for word in Parser.typed if word in {"list", "message"}), "")
         advice = hint(f"{self.prog} {command}", message)
         if advice:
-            message = re.sub(r" \(choose from .*\)", "", message, flags=re.DOTALL)
+            # From Python 3.15 argparse adds its own closest match, which for "search" is "archive".
+            message = re.sub(r"(, maybe you meant [^(]*)? ?\(choose from .*\)", "", message, flags=re.DOTALL)
             message = f"{message}\n{advice}"
         super().error(message)

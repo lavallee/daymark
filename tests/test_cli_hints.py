@@ -24,7 +24,7 @@ def test_a_wrong_guess_names_the_right_command(argv, expected, capsys):
     said = capsys.readouterr().err
     assert stopped.value.code == 2
     assert expected in said
-    assert "choose from" not in said
+    assert "choose from" not in said and "maybe you meant" not in said
 
 
 def test_an_unknown_word_still_lists_the_commands(capsys):
