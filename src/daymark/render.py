@@ -1748,6 +1748,7 @@ Commands (add --json to any for structured output)
   daymark find --source SYSTEM:KIND:ID --scope NAME   check a source inside a scope
   daymark import accepts native Daymark workspace JSON. Verify original IDs before CSV capture.
   daymark find --status proposed    list tasks awaiting acceptance
+  daymark find [TEXT] --project ID   one project's tasks, including proposed and cancelled
   daymark find TEXT --archived [--kind memory]   search archived records only
   daymark --as WORKER find --claimed   recover this worker’s active claims, including held work
   daymark remember "fact" [--scope NAME] [--source SYSTEM:KIND:ID]   keep an explicit workspace fact

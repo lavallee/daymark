@@ -1293,11 +1293,8 @@ def _simple(args, engine) -> int:
                      "--after": args.after is not None, "--source": args.source is not None}
             if other := next((flag for flag, given in paged.items() if given), None):
                 raise DomainError("invalid", f"find --project lists full matches; leave out {other}")
-            if tasks.get(args.project)["kind"] != "project":
-                raise DomainError("invalid", f"{args.project} is not a project")
-            # Every match is read before the limit, so an older service answers this too.
-            items = tasks.find(args.text, kind=args.kind, status=args.status, limit=None, scope=scope)
-            items = [item for item in items if item.get("project_id") == args.project][:args.limit]
+            items = tasks.find(args.text, kind=args.kind, status=args.status, limit=args.limit,
+                               scope=scope, project=args.project)
             out([render.compact(x) for x in items], render.listing(items, now, "No matches."))
         elif args.archived or args.claimed or args.page or args.after is not None or scope is not None or args.source is not None:
             page = tasks.search(args.text, kind=args.kind, status=args.status,

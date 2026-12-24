@@ -79,6 +79,20 @@ def read_view(tasks, args, *, read_only=False):
         return render.listing(items, now, "Nothing is ready.")
 
     if view == "find":
+        if "project" in args:
+            if other := next((key for key in ("after", "claimed", "archived", "source") if key in args), None):
+                raise DomainError("invalid", f"find with project lists full matches; leave out {other}")
+            items = tasks.find(
+                args.get("text"),
+                kind=args.get("kind", "task"),
+                status=args.get("status"),
+                scope=args.get("scope"),
+                limit=args.get("limit", 50),
+                project=args["project"],
+            )
+            if structured:
+                return StructuredView({"items": [render.compact(item) for item in items]})
+            return render.listing(items, now, "No matches.")
         if structured or {"kind", "status", "scope", "after", "claimed", "archived", "source"} & args.keys():
             page = tasks.search(
                 args.get("text"),

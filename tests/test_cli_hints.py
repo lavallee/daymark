@@ -5,8 +5,9 @@ from contextlib import closing
 
 import pytest
 
-from daymark import Store, Tasks
+from daymark import DomainError, Store, Tasks
 from daymark.cli import main
+from daymark.mcp import call
 
 
 @pytest.mark.parametrize("argv,expected", [
@@ -64,3 +65,14 @@ def test_find_can_be_limited_to_one_project(tmp_path, capsys):
     assert "Check cover" in find("cover", "--project", "press")[1].out
     for wrong in (["--project", "cover"], ["--project", "nowhere"], ["--project", "press", "--page"]):
         assert find(*wrong)[0] != 0
+
+    with closing(Store(tmp_path / "work.sqlite3")) as store:
+        t = Tasks(store, "trial", actor="reader")
+        view = {"view": "find", "project": "press", "text": "check"}
+        found = json.loads(call(t, "daymark_view", {**view, "json": True}))
+        assert {item["id"] for item in found["items"]} == {"cover", "spine", "glue"}
+        text = call(t, "daymark_view", view)
+        assert "Check cover" in text and "Check invoice" not in text
+        for wrong in ({"project": "cover"}, {"claimed": True}, {"after": "cover"}):
+            with pytest.raises(DomainError):
+                call(t, "daymark_view", {**view, **wrong})

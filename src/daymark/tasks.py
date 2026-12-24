@@ -3183,13 +3183,24 @@ class Tasks:
             *self._ws, text, kind=kind, status=status, scope=scope, after=after, limit=limit, **filters
         )
 
-    def find(self, text=None, *, kind="task", status=None, limit=50, scope=None, context=None, brief=False, projection=None):
-        """Find full records by title or description. A brief retains the fields for a listing."""
+    def find(self, text=None, *, kind="task", status=None, limit=50, scope=None, context=None, brief=False, projection=None, project=None):
+        """Find full records by title or description. A brief retains the fields for a listing.
+
+        With ``project``, return full records of that project's members only.
+        """
         from .search import entity_filters, fold_text, line_record, matches_text
         from .store import Store
         from .views import check_task_projection, task_card
 
         check_task_projection(projection, brief)
+        if project is not None:
+            if brief or projection is not None:
+                raise DomainError("invalid", "A project search returns full records")
+            if self.get(project)["kind"] != "project":
+                raise DomainError("invalid", f"{project} is not a project")
+            # Every match is read before the limit, so an older service answers this too.
+            items = self.find(text, kind=kind, status=status, limit=None, scope=scope, context=context)
+            return [item for item in items if item.get("project_id") == project][:limit]
         filters = entity_filters(kind, status, scope=scope, context=context)
         # Keep Python slice semantics for unbounded reads (also used by caller
         # strategies). A service with only the original query API still gets
