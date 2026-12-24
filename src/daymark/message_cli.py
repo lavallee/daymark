@@ -42,7 +42,8 @@ def run(args):
     from .client import Client
 
     if not args.url:
-        raise DomainError("invalid", "Pass --url with a Daymark messaging endpoint")
+        raise DomainError("invalid", "Pass --url with a Daymark messaging endpoint",
+                          details=["For work and questions in this workspace, run daymark inbox --for WHO; it needs no URL."])
     name = args.message_command
     args.retry_op = getattr(args, "op", None)
     with Client(args.url, os.environ.get(args.token_env, "")) as client:

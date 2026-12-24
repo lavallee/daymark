@@ -4,6 +4,13 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+### Added
+- `daymark find [TEXT] --project ID` searches one project's tasks, including proposed and cancelled ones.
+
+### Changed
+- A mistyped command names the one to run instead of listing all of them: `search` points to `find`, `list --project` to `find --project`, `reviews` to `swarm`, `message list` to `inbox`. The guesses come from four days of agent sessions.
+- `daymark message` without `--url` says that everyday work is in `daymark inbox`.
+
 ### Documentation
 - README has a Credits section naming the projects whose ideas daymark uses, and what came from each.
 

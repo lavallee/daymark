@@ -109,7 +109,7 @@ Use a source reference for the related Daymark task.
 | `daymark agenda [--days N] [--deadlines]` | Overdue, today, each coming day, waiting, proposed. With `--deadlines`, show only accepted live tasks whose hard deadline is overdue, today or within the horizon. |
 | `daymark show ID` | One entity with its dates, blockers, dependents, children, reminders, notes and history. For tasks it explains each fact keeping the item out of this actor’s ready list. |
 | `daymark find --status proposed` | Pending task proposals. Use `ready --move answer` for tasks awaiting a decision. |
-| `daymark find [TEXT] [--kind K] [--status S]` | Title and description search. Add `--archived` for archived records only. |
+| `daymark find [TEXT] [--kind K] [--status S] [--project ID]` | Title and description search, in one project if you name it. Add `--archived` for archived records only. |
 | `daymark workspaces` | The workspaces in this database, and which one you are in. |
 | `daymark projects [--scope NAME]` | Projects with done, overdue, date span and milestones. A scope selects projects by their own scope and counts all their members. |
 | `daymark plan PROJECT` | One project as a board: each stage with its tasks in the project's order, dates, owners, and what blocks them from outside. |

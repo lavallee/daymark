@@ -453,6 +453,7 @@ def _simple_commands(sub) -> None:
     find.add_argument("--source", metavar="SYSTEM:KIND:ID", help="Match one exact source with the other filters")
     find.add_argument("--after", metavar="ID", help="Continue the same search after this ID (implies --page)")
     find.add_argument("--limit", "-n", type=int, default=50, metavar="N")
+    find.add_argument("--project", metavar="ID", help="Only this project's tasks")
     _scope_filter(find, "Filter by scope (uses compact hits)")
     remember = add("remember", "Keep a durable fact for later sessions", writes=True)
     remember.add_argument("text")
@@ -733,7 +734,9 @@ def _simple_commands(sub) -> None:
 
 
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(
+    from .cli_hints import Parser
+
+    root = Parser(
         prog="daymark", formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Run daymark alone for a short guide. Use daymark COMMAND --help for one command.",
         epilog=_QUICK_START,
@@ -1283,7 +1286,20 @@ def _simple(args, engine) -> int:
             from .models import DomainError
 
             raise DomainError("invalid", "Limit must be between 1 and 1000")
-        if args.archived or args.claimed or args.page or args.after is not None or scope is not None or args.source is not None:
+        if args.project is not None:
+            from .models import DomainError
+
+            paged = {"--archived": args.archived, "--claimed": args.claimed, "--page": args.page,
+                     "--after": args.after is not None, "--source": args.source is not None}
+            if other := next((flag for flag, given in paged.items() if given), None):
+                raise DomainError("invalid", f"find --project lists full matches; leave out {other}")
+            if tasks.get(args.project)["kind"] != "project":
+                raise DomainError("invalid", f"{args.project} is not a project")
+            # Every match is read before the limit, so an older service answers this too.
+            items = tasks.find(args.text, kind=args.kind, status=args.status, limit=None, scope=scope)
+            items = [item for item in items if item.get("project_id") == args.project][:args.limit]
+            out([render.compact(x) for x in items], render.listing(items, now, "No matches."))
+        elif args.archived or args.claimed or args.page or args.after is not None or scope is not None or args.source is not None:
             page = tasks.search(args.text, kind=args.kind, status=args.status,
                                 scope=scope, after=args.after, limit=args.limit, claimed=args.claimed,
                                 archived=args.archived, source=args.source)
