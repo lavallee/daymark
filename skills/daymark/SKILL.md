@@ -75,6 +75,9 @@ retains its history. Keep one-time requests in the current interaction.
 
 Plain and paged `find` match titles and descriptions, including Unicode
 case variants. Use `--page --json` for compact IDs and a continuation.
+To search one project, including its proposed and cancelled tasks, use
+`daymark find [TEXT] --project ID`, or MCP `daymark_view` with `view: "find"`
+and `project`. It does not combine with paging, archived, claimed or source.
 Use `daymark find TEXT --archived` for archived tasks or add `--kind memory`
 for retired facts. Archived search returns compact pages. Keep `--archived`
 and the same filters when continuing with `--after ID`, and use `show ID` to

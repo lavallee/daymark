@@ -4,6 +4,9 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 
 ## [Unreleased]
 
+### Fixed
+- MCP `daymark_view` `find` accepts `project`, as `daymark find --project` does, and `Tasks.find(project=...)` carries the filter for both. The `prime` guide and the agent skill now name it.
+
 ## [0.16.0] — 2026-12-24
 
 ### Added

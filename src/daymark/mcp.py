@@ -272,7 +272,7 @@ _VIEW_ARGS = {
     "inbox": {"by", "after"},
     "digest": {"by"},
     "show": {"id", "source", "brief", "note", "before_note", "since_version", "forecast"},
-    "find": {"source", "text", "limit", "after", "kind", "status", "scope", "claimed", "archived"},
+    "find": {"source", "text", "limit", "after", "kind", "status", "scope", "claimed", "archived", "project"},
     "plan": {"id", "by"},
     "roadmap": {"id"},
     "handoff": {"id", "project", "by", "after", "scope"},

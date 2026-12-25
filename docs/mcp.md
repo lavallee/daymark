@@ -248,6 +248,7 @@ Clients using the 2024-11-05 or 2025-03-26 revision receive the JSON in `content
 | Which goal conditions can move in this scope? | `{"view":"explore","scope":"workshop","json":true}` |
 | How do I record a reply to a wait I reviewed? | Call `daymark_act` with `action:"resume"`, the task ID, and the `expected_version` and `review_token` from that review. A changed wait returns a conflict. `wait` accepts the same guards. |
 | Which tasks await acceptance? | `{"view":"find","status":"proposed","json":true}` |
+| What has this project already recorded about a topic? | `{"view":"find","project":"sample-project","text":"metric","json":true}`; no `after`, `claimed`, `archived` or `source` with `project`. |
 | Which captures has nobody decided on? | `{"view":"triage","json":true}` (optional `project`, `scope`); oldest first with `age_days`. `agenda` and `prime` report the same number as `untriaged`. |
 | Where is the saved fact? | `{"view":"find","kind":"memory","text":"metric","limit":5,"json":true}` |
 | Which tasks changed after my cursor? | `{"view":"activity","after":10,"limit":5,"json":true}` |
