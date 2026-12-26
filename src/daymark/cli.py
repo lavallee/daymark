@@ -88,6 +88,67 @@ def resolve_db(explicit: str | None) -> str | None:
     return _location(explicit)[0]
 
 
+def _workspace(args) -> tuple[str, str]:
+    """The workspace for a local command, and how it was selected.
+
+    A folder can name its workspace in .daymark/workspace. The nearest .daymark/
+    that names a workspace or holds a database decides, so a nested project with
+    its own database never inherits the outer folder's tenant.
+    """
+    if args.workspace is not None:
+        return args.workspace, "--workspace"
+    if "DAYMARK_WORKSPACE" in os.environ:
+        return os.environ["DAYMARK_WORKSPACE"], "DAYMARK_WORKSPACE"
+    if not (args.db or args.url):
+        here = Path.cwd()
+        for folder in (here, *here.parents):
+            named = folder / ".daymark" / "workspace"
+            if named.is_file():
+                return _named_workspace(named), str(named)
+            if (folder / ".daymark" / "daymark.sqlite3").is_file():
+                break
+    return "default", "default"
+
+
+def _named_workspace(path: Path) -> str:
+    from .models import DomainError
+
+    # Falling back to "default" here would write one tenant's work into another's.
+    try:
+        name = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        name = ""
+    if not name or not name.isprintable():
+        raise DomainError("invalid", f"{path} must hold one workspace name on one line",
+                          ["Correct the file, or pass --workspace NAME for this command."])
+    return name
+
+
+def _bind(args) -> int:
+    """Name this folder's workspace; the tasks stay in the database already in use."""
+    from .models import DomainError
+
+    if args.here:
+        raise DomainError("invalid", "Choose --here for a database in this folder, or --bind for a shared one")
+    if args.db:
+        raise DomainError("invalid", "A folder names a workspace, not a database",
+                          ["For --bind, omit --db."])
+    if args.workspace_source != "--workspace":
+        raise DomainError("invalid", "Name the workspace this folder belongs to",
+                          ["daymark --workspace NAME init --bind"])
+    if not args.workspace.strip() or not args.workspace.isprintable():
+        raise DomainError("invalid", "A workspace name is one line of printable text")
+    target = Path.cwd() / ".daymark" / "workspace"
+    if target.is_file() and _named_workspace(target) != args.workspace.strip():
+        raise DomainError("conflict", f"{target} already names workspace {_named_workspace(target)}",
+                          ["Edit the file to move this folder to another workspace."])
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(args.workspace.strip() + "\n", encoding="utf-8")
+    print(f"Commands in {Path.cwd()} and below now use workspace {args.workspace.strip()}.")
+    print("The file holds only the name and can be committed. Check with `daymark where`.")
+    return 0
+
+
 def _where(args) -> int:
     if args.url:
         from .render import endpoint_origin
@@ -100,8 +161,10 @@ def _where(args) -> int:
         database = str(Path(file).absolute()) if file and file != ":memory:" else file
         actor = "agent" if args.actor is None else args.actor
         result = {"database": database, "source": source, "workspace": args.workspace,
-                  "actor": actor, "file_exists": bool(file and Path(file).is_file())}
+                  "workspace_source": args.workspace_source, "actor": actor, "file_exists": bool(file and Path(file).is_file())}
         message = f"Workspace {args.workspace}, actor {actor}."
+        if args.workspace_source != "default":
+            message = f"Workspace {args.workspace} (selected by {args.workspace_source}), actor {actor}."
         if file:
             message += f"\nDatabase {database} (selected by {source})."
             if file != ":memory:":
@@ -209,6 +272,8 @@ def _simple_commands(sub) -> None:
     add("where", "Explain which database and workspace everyday commands will use")
     init = sub.add_parser("init", help="Create a database: per-user, or --here for this folder")
     init.add_argument("--here", action="store_true", help="Use ./.daymark/ in this directory")
+    init.add_argument("--bind", action="store_true",
+                      help="Name this folder's --workspace in ./.daymark/workspace; keep the shared database")
     prime = add("prime", "Print the current state and workflow guide; read this first")
     _scope_filter(prime, "Return a compact orientation for one scope")
     prime.add_argument("--brief", action="store_true", help="Skip the workflow guide")
@@ -751,8 +816,8 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument(
         "--workspace",
-        default=os.environ.get("DAYMARK_WORKSPACE", "default"),
-        help="Workspace for local commands",
+        help="Workspace for local commands. Default: $DAYMARK_WORKSPACE, the nearest "
+        ".daymark/workspace, then 'default'",
     )
     root.add_argument(
         "--as",
@@ -913,6 +978,8 @@ def _init(args) -> int:
     if args.url:
         raise DomainError("invalid", "init creates a local database",
                           ["To inspect the service, use daymark --url URL prime."])
+    if args.bind:
+        return _bind(args)
     explicit = args.db or os.environ.get("DAYMARK_DB")
     target = (
         Path(explicit)
@@ -1659,6 +1726,7 @@ def main(argv: list[str] | None = None) -> int:
     from .errors import ClientError, DomainError
 
     try:
+        args.workspace, args.workspace_source = _workspace(args)
         if args.command == "import":
             try:
                 snapshot = _json_file(args.file)
