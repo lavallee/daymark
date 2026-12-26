@@ -287,6 +287,11 @@ The core needs no HTTP framework, credentials, notification provider, or network
 `daymark init` creates a per-user database; `daymark init --here` creates
 `.daymark/daymark.sqlite3` for one project. `daymark where` explains how the CLI chose its database. The order is `--db`, `DAYMARK_DB`, the nearest project database, a legacy `./daymark.sqlite3`, then the per-user database.
 
+To keep a project apart without a second database, give it a workspace and run
+`daymark --workspace NAME init --bind` in its folder. Commands there and below
+use that workspace; commands elsewhere do not see its tasks. The order is
+`--workspace`, `DAYMARK_WORKSPACE`, the nearest `.daymark/workspace`, then `default`.
+
 ## The engine
 
 Underneath the plain verbs is a typed engine with explicit operation IDs and

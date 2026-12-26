@@ -535,6 +535,14 @@ workspaces for things that must not mix: a household and a studio, or one
 person and another. `daymark prime` names the database and workspace it is
 showing, and `daymark workspaces` lists the others.
 
+A folder can name its workspace, so an agent working there does not have to
+remember a flag: `daymark --workspace studio init --bind` writes
+`.daymark/workspace`, and everyday commands in that folder and below use it.
+`--workspace` and `DAYMARK_WORKSPACE` still win, and `--db` ignores the folder.
+A file without a usable name is an error, never a fall back to `default`. This
+keeps honest agents in the right place. It is not access control: anyone who
+can open the database can name another workspace.
+
 Applications that embed Daymark usually keep it in their own database, which
 separates them further: a household application's tasks are not in the
 per-user database at all, so reach them through that application.

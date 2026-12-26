@@ -28,7 +28,9 @@ For two agents, verify the same absolute database path and workspace with a sepa
 
 Check the database and workspace with `daymark where` in an unfamiliar
 folder. If no database exists, choose `daymark init` for a per-user database
-or `daymark init --here` for this folder. Run `daymark prime` to see the
+or `daymark init --here` for this folder. A folder that shares
+the per-user database but must stay apart names its workspace once with
+`daymark --workspace NAME init --bind`. Run `daymark prime` to see the
 actor, current work and remembered facts. A returning session can use
 `daymark prime --brief`. Its JSON form gives up to five ready tasks, five
 memory previews and, where supported, an `activity_checkpoint`.
