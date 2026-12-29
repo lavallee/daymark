@@ -28,7 +28,7 @@ CURRENT_VERSION_PATTERNS = (
     ("walkthrough version", re.compile(r"This walkthrough uses Daymark\s+v?(\d+\.\d+\.\d+)")),
     ("version expectation", re.compile(r"expect `daymark --version` to report `v?(\d+\.\d+\.\d+)`")),
     ("guide version header", re.compile(r"This guide accompanies (?:Daymark )?`v?(\d+\.\d+\.\d+)`")),
-    ("html version badge", re.compile(r'<span class="adm-ver">v?(\d+\.\d+\.\d+)</span>')),
+    ("html version badge", re.compile(r'<span class="lf-ver">v?(\d+\.\d+\.\d+)</span>')),
     ("daymark version label", re.compile(r"Daymark v(\d+\.\d+\.\d+)")),
 )
 
