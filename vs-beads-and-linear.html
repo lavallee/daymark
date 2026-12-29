@@ -13,27 +13,16 @@
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://lavallee.github.io/daymark/vs-beads-and-linear.html">
 <meta property="og:site_name" content="Daymark">
-<meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="Daymark vs. Beads vs. Linear vs. Todoist vs. TODO.md">
 <meta name="twitter:description" content="Answer-first architectural comparison: when to choose Linear, Beads, Todoist, TODO.md, or Daymark's local SQLite ledger for humans and AI agents.">
-<link rel="icon" href="lyra-forge-favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="admiralty-oss.css">
-<script>
-(function () {
-  var saved = null;
-  try { saved = localStorage.getItem('daymark-theme'); } catch (e) {}
-  var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-  if (dark) document.documentElement.setAttribute('data-theme', 'dark');
-})();
-</script>
 <style>
-  .adm-nav-links a[aria-current="page"] { color: var(--white); text-decoration: underline; }
   .adm-hero h1 { max-width: 24ch; }
   .adm-answer-box {
     background: var(--watch);
     border: 1px solid var(--rule-d);
-    border-left: 3px solid var(--magenta-d);
-    border-radius: 0 var(--radius) var(--radius) 0;
+    border-radius: var(--radius);
+    max-width: calc(75ch + 42px);
     padding: 18px 20px;
     margin: 0 0 28px;
     color: var(--white);
@@ -47,8 +36,6 @@
   .adm-verdict-tag {
     display: inline-block;
     font: 600 11.5px/1.3 var(--data);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     padding: 2px 7px;
     border-radius: 3px;
     margin-bottom: 6px;
@@ -56,12 +43,10 @@
   .adm-verdict-lose {
     background: var(--surface-tint);
     color: var(--ink);
-    border-left: 3px solid var(--port);
   }
   .adm-verdict-win {
     background: var(--surface-tint);
     color: var(--ink);
-    border-left: 3px solid var(--stbd);
   }
   .adm-panel-meta { font: 500 12px/1.2 var(--data); color: var(--mist); }
   .tok-dim { color: var(--sounding); }
@@ -75,9 +60,19 @@
     border-radius: 3px;
     color: var(--ink);
   }
-  .adm-footer-meta a { color: var(--mist); text-decoration: none; }
-  .adm-footer-meta a:hover { color: var(--white); text-decoration: underline; }
+/* Reading text stays at 75ch; tables and panels use the full width. */
+.adm-main :is(p, .adm-source) { max-width: 75ch; }
 </style>
+<!-- lf:head -->
+<link rel="icon" type="image/svg+xml" href="lf/favicon.svg">
+<meta property="og:image" content="https://lavallee.github.io/daymark/lf/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://lavallee.github.io/daymark/lf/card.png">
+<link rel="stylesheet" href="lf/lyra-shell.css">
+<script src="lf/lyra-shell.js"></script>
+<!-- /lf:head -->
 <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-5KKW832H"></script>
 <script>
   window.dataLayer = window.dataLayer || [];
@@ -86,30 +81,28 @@
 </script>
 </head>
 <body id="top">
+<!-- lf:header -->
+<header class="lf-bar">
+  <div class="lf-wrap">
+   <nav class="lf-nav" aria-label="Primary">
+    <div class="lf-id"><a class="lf-brand" href="index.html"><img src="lf/mark.svg" alt="" width="25" height="34"><span class="lf-name">daymark</span></a> <span class="lf-ver">v0.16.0</span></div>
+    <div class="lf-links">
+      <a href="index.html#start">Quickstart</a>
+      <a href="index.html#handoff">Demo</a>
+      <a href="vs-beads-and-linear.html" aria-current="page">Compare</a>
+      <a href="https://github.com/lavallee/daymark">GitHub</a>
+    </div>
+    <button type="button" class="lf-theme" aria-label="Switch between light and dark">Dark</button>
+   </nav>
+  </div>
+</header>
+<!-- /lf:header -->
 
 <header class="adm-hero-band">
   <div class="adm-wrap">
-    <nav class="adm-nav" aria-label="Primary">
-      <a class="adm-brand" href="./">
-        <img src="lyra-forge-favicon.svg" alt="" width="28" height="28">
-        <span class="adm-brand-name">daymark</span>
-        <span class="adm-ver">v0.16.0</span>
-      </a>
-      <div class="adm-nav-links">
-        <a href="./">Overview</a>
-        <a href="vs-beads-and-linear.html" aria-current="page">Compare</a>
-        <a href="./#walkthrough">Walkthrough</a>
-        <a href="./#start">Quickstart</a>
-        <a href="https://github.com/lavallee/daymark/blob/main/docs/mcp.md">MCP</a>
-        <a href="llms.txt">llms.txt</a>
-        <a href="https://github.com/lavallee/daymark">GitHub</a>
-        <button type="button" class="adm-theme-btn" id="theme-toggle" aria-label="Toggle Day and Night Watch theme">Night Watch</button>
-      </div>
-    </nav>
 
     <div class="adm-hero">
-      <p class="adm-eyebrow">Architecture Comparison · Task &amp; Commitment Ledgers</p>
-      <h1>Daymark vs. Beads vs. Linear vs. Todoist vs. <code>TODO.md</code></h1>
+      <h1>Daymark vs. Beads, Linear, Todoist and TODO.md</h1>
       <p class="adm-lede">
         Five tools built for five different jobs. This page states directly where Daymark loses, where Daymark wins, and how the architectures differ on storage, time semantics, multi-agent handoffs, and human decisions.
       </p>
@@ -128,7 +121,6 @@
       <div class="adm-cta-row">
         <a class="adm-btn-primary" href="./#start">Try in an empty folder</a>
         <a class="adm-btn-ghost" href="#where-daymark-loses">Where Daymark loses</a>
-        <a class="adm-btn-ghost" href="#where-daymark-wins">Where Daymark wins</a>
       </div>
     </div>
   </div>
@@ -339,63 +331,29 @@
   </div>
 </main>
 
-<footer class="adm-footer">
-  <div class="adm-wrap">
-    <div class="adm-footer-top">
-      <a class="adm-footer-brand" href="https://lyra-forge.com">
-        <img src="lyra-forge-favicon.svg" alt="" width="24" height="24">
-        <span>Lyra Forge OSS</span>
-      </a>
-      <ul class="adm-siblings" aria-label="Lyra Forge open-source tools">
-        <li><a href="https://lavallee.github.io/somm/">somm</a></li>
-        <li><a href="https://lavallee.github.io/milton/">milton</a></li>
-        <li><a href="https://lavallee.github.io/vizier/">vizier</a></li>
-        <li><a href="https://lavallee.github.io/artoo/">artoo</a></li>
-        <li><a href="https://lavallee.github.io/daymark/" aria-current="page">daymark</a></li>
-        <li><a href="https://lavallee.github.io/spindle/">spindle</a></li>
-        <li><a href="https://lavallee.github.io/toucan/">toucan</a></li>
-        <li><a href="https://lavallee.github.io/flip/">flip</a></li>
-        <li><a href="https://lavallee.github.io/yoinker/">yoinker</a></li>
-        <li><a href="https://lavallee.github.io/leyline/">leyline</a></li>
-      </ul>
-    </div>
-    <div class="adm-footer-meta">
-      <span>Daymark · <a href="https://github.com/lavallee/daymark/blob/main/LICENSE">MIT License</a> · Zero CDN dependencies</span>
-      <span>
-        <a href="https://lyra-forge.com">lyra-forge.com</a> ·
-        <a href="https://lavallee.github.io">lavallee.github.io</a> ·
-        <a href="https://github.com/lavallee/daymark">GitHub</a> ·
-        <a href="llms.txt">llms.txt</a>
-      </span>
-    </div>
-  </div>
-</footer>
 
 <script>
 (function () {
   var root = document.documentElement;
-  var themeBtn = document.getElementById('theme-toggle');
-  function syncThemeLabel() {
-    if (!themeBtn) return;
-    var isDark = root.getAttribute('data-theme') === 'dark';
-    themeBtn.textContent = isDark ? 'Day Watch' : 'Night Watch';
-    themeBtn.setAttribute('aria-pressed', String(isDark));
-  }
-  syncThemeLabel();
-  if (themeBtn) {
-    themeBtn.addEventListener('click', function () {
-      var isDark = root.getAttribute('data-theme') === 'dark';
-      var next = isDark ? 'light' : 'dark';
-      if (next === 'dark') {
-        root.setAttribute('data-theme', 'dark');
-      } else {
-        root.removeAttribute('data-theme');
-      }
-      try { localStorage.setItem('daymark-theme', next); } catch (e) {}
-      syncThemeLabel();
-    });
-  }
 })();
 </script>
+<!-- lf:footer -->
+<footer class="lf-foot">
+ <div class="lf-wrap">
+  <div class="lf-foot-top">
+   <a class="lf-brand lf-id" href="https://lyra-forge.com/open-source/"><img src="lf/mark.svg" alt="" width="25" height="34"><span class="lf-name">Lyra Forge open source</span></a>
+   <div class="lf-project"><a href="https://github.com/lavallee/daymark">Source</a><a href="https://github.com/lavallee/daymark/blob/main/CHANGELOG.md">Changelog</a><a href="https://raw.githubusercontent.com/lavallee/daymark/main/llms.txt">llms.txt</a><a href="https://github.com/lavallee/daymark/blob/main/LICENSE">MIT license</a></div>
+  </div>
+  <nav class="lf-family" aria-label="Lyra Forge open-source tools">
+   <div><h2>Collaborate</h2><ul><li><a href="https://lavallee.github.io/toucan/">toucan</a></li><li><a href="https://lavallee.github.io/leyline/">leyline</a></li><li><a href="https://lavallee.github.io/artoo/">artoo</a></li><li><a href="https://lavallee.github.io/vizier/">vizier</a></li><li><a href="https://lavallee.github.io/des/">des</a></li></ul></div>
+   <div><h2>Research &amp; data</h2><ul><li><a href="https://lavallee.github.io/flip/">flip</a></li><li><a href="https://lavallee.github.io/flip-genealogy/">flip-genealogy</a></li><li><a href="https://kickstand.fyi/">kickstand</a></li></ul></div>
+   <div><h2>Work &amp; knowledge</h2><ul><li><a href="https://lavallee.github.io/daymark/" aria-current="page">daymark</a></li><li><a href="https://lavallee.github.io/eno/">eno</a></li></ul></div>
+   <div><h2>Agent skills</h2><ul><li><a href="https://lavallee.github.io/spindle/">spindle</a></li><li><a href="https://lavallee.github.io/yoinker/">yoinker</a></li></ul></div>
+   <div><h2>Infrastructure</h2><ul><li><a href="https://lavallee.github.io/somm/">somm</a></li><li><a href="https://lavallee.github.io/gipper/">gipper</a></li><li><a href="https://lavallee.github.io/milton/">milton</a></li><li><a href="https://lavallee.github.io/chip/">chip</a></li></ul></div>
+  </nav>
+  <div class="lf-foot-meta"><span>daymark is made by <a href="https://lavallee.github.io/">Marc Lavallee</a> at <a href="https://lyra-forge.com/">Lyra Forge</a>.</span><a href="https://github.com/lyra-forge/marketplace">Plugins for Claude Code and Codex</a></div>
+ </div>
+</footer>
+<!-- /lf:footer -->
 </body>
 </html>
