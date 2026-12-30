@@ -7,6 +7,9 @@ Changes are recorded here using semantic versions. Until 1.0, review release not
 ### Added
 - A folder can name its workspace. `daymark --workspace NAME init --bind` writes `.daymark/workspace`; commands in that folder and below then use it in the shared database. `daymark where` says how the workspace was chosen. Existing folders are unaffected.
 
+### Changed
+- `daymark answer` (and MCP `daymark_act` `action="answer"`) now defaults to returning `whose_move` (and assignment when unassigned or held by a person/responder) to the asker instead of stranding answered tasks on the responder, with optional `--to ACTOR` (MCP `to`) to hand off to someone else.
+
 ### Fixed
 - MCP `daymark_view` `find` accepts `project`, as `daymark find --project` does, and `Tasks.find(project=...)` carries the filter for both. The `prime` guide and the agent skill now name it.
 

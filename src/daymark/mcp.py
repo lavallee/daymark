@@ -174,8 +174,8 @@ TOOLS = [
     },
     {
         "name": "daymark_act",
-        "description": "ask(text,recipient) answer(question_key,text/choice) join(id=goal) "
-        "receive(id,source,by,text,expected_version). See daymark_prime.",
+        "description": "ask(text,recipient) answer(question_key,text/choice,to) join(id=goal) "
+        "receive(id,source,by,text,expected_version).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -192,6 +192,7 @@ TOOLS = [
                 "until": {"type": "string"},
                 "when": {"type": "string"},
                 "recipient": {"type": "string"},
+                "to": {"type": "string"},
                 "choice": {"type": "integer"},
                 "context": {"type": "string"},
                 "project": {"type": "string"},
@@ -301,7 +302,7 @@ _ACT_ARGS = {
     "defer": {"until"},
     "remind": {"when", "recipient"},
     "ask": {"text", "recipient", "set", "choice"},
-    "answer": {"text", "choice", "recipient", "question_key", "expected_version"},
+    "answer": {"text", "choice", "recipient", "to", "question_key", "expected_version"},
     "followup": {"text", "when", "recipient"},
     "seen": {"recipient", "expected_version"},
     "block": {"on"},
@@ -516,7 +517,8 @@ def _invoke(tasks, name, args, *, context=None, read_only=False):
                              recommend=args.get("choice"), op=op)
         elif action == "answer":
             item = tasks.answer(id, args.get("text"), choice=args.get("choice"), heard_from=args.get("recipient"),
-                                question_key=args.get("question_key"), expected_version=args.get("expected_version"), op=op)
+                                to=args.get("to"), question_key=args.get("question_key"),
+                                expected_version=args.get("expected_version"), op=op)
         elif action == "followup":
             item = tasks.followup(id, args["text"], after=args["when"], for_=args.get("recipient"), op=op)
         elif action == "defer":

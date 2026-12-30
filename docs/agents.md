@@ -1025,10 +1025,12 @@ daymark --as reviewer take                  # any worker can carry on
   shows in `ready --move answer` and no agent's `take` selects it. Offer up
   to six options and say which you recommend: a question with choices gets
   answered, a vague one waits. One open question per task.
-- **`answer ID ["text"] [--choice N]`** records the answer and returns the
-  task to whoever moved before the question. The asking session may have
-  ended; the next worker finds the answer in the notes. Asking gives the
-  task up, so write the question for someone who will not remember you.
+- **`answer ID ["text"] [--choice N] [--to ACTOR]`** records the answer and
+  returns `whose_move` (and assignment when unassigned or held by a person) to
+  the asker so answered tasks do not strand on the responder. Pass `--to ACTOR`
+  to hand off to someone else instead. The asking session may have ended; the
+  next worker finds the answer in the notes. Asking gives the task up, so write
+  the question for someone who will not remember you.
 - **The asker cannot answer its own question.** When the person answers
   somewhere else, such as in conversation, relay it and name them:
   `answer ID --choice 2 --heard-from pat`. The record says it was relayed.
@@ -1068,7 +1070,8 @@ Habits that keep shared work readable:
 
 In MCP these are `daymark_act` with `action` `ask` (`text`, `recipient`,
 options in `set`, the recommended number in `choice`), `answer` (`text`,
-`choice`, and `recipient` for who a relayed answer came from) and `followup`
+`choice`, `to` to reassign the task instead of returning it to the asker, and
+`recipient` for who a relayed answer came from) and `followup`
 (`text`, `when`); and `daymark_view` with `view` `watch` (`id`, `after`,
 `by`). One MCP watch waits up to 30 seconds and returns the cursor to
 continue from. `view` `inbox` and `digest` take the actor in `by`; `inbox`

@@ -287,9 +287,10 @@ In MCP, pass `forecast=skip` or `forecast=done` to `daymark_view` with
   hands a decision over: the task joins `ready --move answer`, your claim is
   released, and no agent takes it until it is answered. Offer options. Then
   stop work on that task.
-- `daymark answer ID --choice N` (or text) returns it to whoever moves next.
-  You cannot answer your own question. If the person answered in
-  conversation, relay it: `answer ID --choice N --heard-from NAME`.
+- `daymark answer ID --choice N` (or text) returns `whose_move` (and assignment
+  when unassigned or held by a person) to the asker. Pass `--to ACTOR` (MCP `to`)
+  to hand off to someone else instead. You cannot answer your own question. If
+  the person answered in conversation, relay it: `answer ID --choice N --heard-from NAME`.
 - When answering from an earlier inbox read, pass its question key with
   `--if-question KEY` (MCP `question_key`). If it has changed, read the new question.
 

@@ -1721,9 +1721,9 @@ Commands (add --json to any for structured output)
   daymark overlay set ID [--plan D] [--focus N] / overlay list / overlay clear ID
   daymark project share P --actor WHO --role owner|editor|viewer / sync pull|push
                                     hand a decision to someone; it joins their `ready --move answer`
-  daymark answer ID ["text"] [--choice N] [--heard-from WHO] [--if-question KEY]
-                                    answer it; the task returns to whoever moves next.
-                                    The asker may only relay an answer, naming who gave it.
+  daymark answer ID ["text"] [--choice N] [--to ACTOR] [--heard-from WHO] [--if-question KEY]
+                                    answer it; by default returns move and assignment to the asker,
+                                    or hands off to --to ACTOR. The asker may only relay an answer.
   daymark watch [ID ...] [--after CURSOR] [--timeout 30min]
                                     block until someone else changes it; exit 8 on timeout
   daymark followup ID "text" --in 10min|2h|1d [--for WHO]   ready work for an agent after that long
