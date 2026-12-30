@@ -232,9 +232,9 @@ def _steering_event_info(
         if q_answered:
             signals.append("question_answered")
             changed.append("question_answer")
-            # Restoring next_move from "answer" is part of answering the question,
+            # Restoring next_move and handoff assignment is part of answering the question,
             # not an independent steering revision.
-            fields = [f for f in fields if f != "next_move"]
+            fields = [f for f in fields if f not in ("next_move", "assignee_id", "delegate_id")]
         if q_asked:
             # Asking a question is tracked via the question block, not generic guidance.
             return None

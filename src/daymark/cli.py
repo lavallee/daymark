@@ -438,6 +438,7 @@ def _simple_commands(sub) -> None:
     answer.add_argument("--if-version", type=int, metavar="N", help="Require the displayed task version as well")
     answer.add_argument("--choice", type=int, metavar="N", help="Number of the chosen option")
     answer.add_argument("--heard-from", metavar="WHO", help="Relay an answer this person gave somewhere else")
+    answer.add_argument("--to", metavar="ACTOR", help="Hand the task off to this actor instead of returning it to the asker")
     answer.add_argument("--make-standing", action="store_true", help="Also create a standing grant from this answer")
     answer.add_argument("--grant-scope", help="Scope for the standing grant (defaults to the ask's grant_scope)")
     grant_cmd = sub.add_parser("grant", help="Create, list, or revoke standing grants")
@@ -1284,8 +1285,8 @@ def _simple(args, engine) -> int:
                          end_state=args.end_state, grant_scope=args.grant_scope, op=op))
     elif name == "answer":
         entity(tasks.answer(args.id, args.text, choice=args.choice, heard_from=args.heard_from,
-                            question_key=args.if_question, make_standing=args.make_standing, expected_version=args.if_version,
-                            grant_scope=args.grant_scope, op=op))
+                            to=args.to, question_key=args.if_question, make_standing=args.make_standing,
+                            expected_version=args.if_version, grant_scope=args.grant_scope, op=op))
     elif name == "grant":
         if args.action == "add":
             g = tasks.grant_add(args.scope, grantee=args.grantee, kind=args.response_kind,

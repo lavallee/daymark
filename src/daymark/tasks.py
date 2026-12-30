@@ -1713,6 +1713,23 @@ class Tasks:
                 return route()
         return route()
 
+    @staticmethod
+    def _is_person_actor(entity) -> bool:
+        return isinstance(entity, dict) and (
+            entity.get("kind") == "person"
+            or (entity.get("kind") == "actor" and entity.get("actor_type") == "person")
+        )
+
+    def _entity_or_none(self, entity_id):
+        if not entity_id:
+            return None
+        try:
+            return self.engine.get(*self._ws, entity_id)
+        except Exception as exc:
+            if self._missing(exc):
+                return None
+            raise
+
     def answer(
         self,
         id,
@@ -1720,6 +1737,7 @@ class Tasks:
         *,
         choice=None,
         heard_from=None,
+        to=None,
         question_key=None,
         make_standing=False,
         grant_scope=None,
@@ -1727,7 +1745,11 @@ class Tasks:
         op=None,
         expected_version=None,
     ):
-        """Answer the open question on a task and return it to whoever moves next.
+        """Answer the open question on a task and hand it back to the asker (or ``to``).
+
+        By default, an ordinary answer returns ``whose_move`` (and assignment when
+        unassigned or held by a person/responder) to the asker so answered tasks
+        do not strand on the responder. Pass ``to`` to hand off to another actor.
 
         The actor who asked may only relay an answer it was given elsewhere,
         naming who gave it (``heard_from``). The record then says it was relayed.
@@ -1742,6 +1764,8 @@ class Tasks:
             raise DomainError("invalid", "Standing grants require a local Daymark store")
         if heard_from is not None and (not isinstance(heard_from, str) or not 1 <= len(heard_from.strip()) <= 200):
             raise DomainError("invalid", "Name who gave the answer, in 1 to 200 characters")
+        if to is not None and (not isinstance(to, str) or not 1 <= len(to.strip()) <= 200):
+            raise DomainError("invalid", "Name who should receive the task, in 1 to 200 characters")
         self._check_expected_version(expected_version)
         request = {"answer": text, "choice": choice, "id": id, "heard_from": heard_from}
         if expected_version is not None:
@@ -1750,6 +1774,8 @@ class Tasks:
             if not isinstance(question_key, str) or not question_key:
                 raise DomainError("invalid", "Use the question key from the inbox")
             request["question_key"] = question_key
+        if to is not None:
+            request["to"] = to
         base, me = self._op_id(op), self._me()
         grant_fields = {}
         if make_standing:
@@ -1774,8 +1800,8 @@ class Tasks:
                 report = brief["report"]
                 if question_key is None:
                     raise DomainError("invalid", "Use the review question key from the inbox")
-                if heard_from or make_standing or grant_scope is not None or grant_rationale is not None:
-                    raise DomainError("forbidden", "Path reviews cannot be relayed or grant authority")
+                if heard_from or make_standing or grant_scope is not None or grant_rationale is not None or to is not None:
+                    raise DomainError("forbidden", "Path reviews cannot be relayed, reassigned, or grant authority")
                 if not retry:
                     paths.require_reviewer(Directory(self.engine, *self._ws), brief, me)
             if me is not None and question.get("by") == me and not heard_from:
@@ -1813,8 +1839,9 @@ class Tasks:
             if heard_from:
                 note += f" (relayed by {me or self.actor})"
             metadata = {**current["metadata"], coordination.QUESTION: {**question, "answer": given}}
+            resume_move = (question.get("resume") or {}).get("next_move")
             changes = {
-                "next_move": (question.get("resume") or {}).get("next_move"),
+                "next_move": resume_move,
                 "metadata": metadata,
             }
             if review:
@@ -1823,6 +1850,57 @@ class Tasks:
                 changes["review_key"] = question_key
                 if picked != 1:  # Change course, Stop and free text require a new decision.
                     changes.update(status="waiting", waiting_on=report["by"])
+            elif to is not None:
+                target_id = self._person(to.strip())
+                target_entity = self._entity_or_none(target_id)
+                if self._is_person_actor(target_entity):
+                    changes["next_move"] = "person"
+                    changes["assignee_id"] = target_id
+                else:
+                    changes["next_move"] = "agent"
+                    changes["assignee_id"] = target_id
+                    if current.get("delegate_id") not in (None, target_id):
+                        changes["delegate_id"] = None
+            else:
+                asker = question.get("by")
+                asker_id, _asker_names, asker_entity = (
+                    self._actor_names(asker) if isinstance(asker, str) and asker.strip() else (None, set(), None)
+                )
+                _resp_id, responder_names, _resp_entity = (
+                    self._actor_names(source) if isinstance(source, str) and source.strip() else (None, set(), None)
+                )
+                cur_assignee = current.get("assignee_id")
+                cur_delegate = current.get("delegate_id")
+                assignee_entity = self._entity_or_none(cur_assignee)
+                delegate_entity = self._entity_or_none(cur_delegate)
+                assignee_reassignable = (
+                    cur_assignee is None
+                    or self._is_person_actor(assignee_entity)
+                    or cur_assignee in responder_names
+                )
+                delegate_is_person_or_responder = (
+                    cur_delegate is not None
+                    and (self._is_person_actor(delegate_entity) or cur_delegate in responder_names)
+                )
+                if asker_entity is not None:
+                    if self._is_person_actor(asker_entity):
+                        changes["next_move"] = "person"
+                        if assignee_reassignable:
+                            changes["assignee_id"] = asker_id
+                    else:
+                        changes["next_move"] = "agent"
+                        if assignee_reassignable:
+                            changes["assignee_id"] = asker_id
+                        if delegate_is_person_or_responder:
+                            changes["delegate_id"] = None
+                elif resume_move == "person":
+                    changes["next_move"] = "agent"
+                    if cur_assignee is not None and (
+                        self._is_person_actor(assignee_entity) or cur_assignee in responder_names
+                    ):
+                        changes["assignee_id"] = None
+                    if delegate_is_person_or_responder:
+                        changes["delegate_id"] = None
             return [
                 ("note", {"text": note, "author": self.actor}),
                 ("update", changes),
